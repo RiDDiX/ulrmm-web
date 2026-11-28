@@ -1,5 +1,13 @@
 # Web interface changelog
 
+## 1.28.11.2026 (2026-11-28)
+
+- device tab, Windows: the Backups tab lists the volumes of a Windows device with size, file system and the reason when a volume cannot be backed up; volumes of other disks are picked with a switch, volumes without a drive letter show "No drive letter"
+- backup settings: Windows group on Windows devices and in policies: "Leave out paging files" and "When a VSS writer fails"; the compression setting explains that Windows volume backups always use zstd unless None is set
+- backup points: a point of the new Windows method shows its disks and partitions with what was backed up
+- restore: for a point of the new Windows method the restore dialog offers the whole system disk or one volume of another disk, and the confirmation names the chosen volume
+- readiness: a check of an older agent shows "Update the agent." as its fix
+
 ## 1.24.11.2026 (2026-11-24)
 
 - backups: new Backups page in the navigation; the Devices tab lists the backup state of every device with filters for stale, not ready, refused settings, pending, older agent and held change, and confirms or rejects held changes; the Policies tab lists the policies by level
