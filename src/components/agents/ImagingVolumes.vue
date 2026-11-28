@@ -41,18 +41,18 @@ function tick(mount, on) {
       </tr>
     </thead>
     <tbody>
-      <tr v-for="row in rows" :key="`${row.kind}:${row.mount}`">
+      <tr v-for="row in rows" :key="row.key">
         <td>
           <q-checkbox
             v-if="row.tickable"
             dense
             :model-value="row.ticked"
             :disable="disabled || row.locked"
-            :aria-label="`Back up ${row.mount}`"
+            :aria-label="`Back up ${row.label}`"
             @update:model-value="tick(row.mount, $event)"
           />
         </td>
-        <td class="rmm-mono">{{ row.mount }}</td>
+        <td class="rmm-mono">{{ row.label }}</td>
         <td>{{ row.fs || NO_VALUE }}</td>
         <td class="text-right rmm-num">
           {{ row.size ? fmtBytes(row.size) : NO_VALUE }}

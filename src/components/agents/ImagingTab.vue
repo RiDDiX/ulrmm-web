@@ -9,13 +9,18 @@ import { fetchAgents } from "@/api/agents";
 import { endpoint } from "@/api/http";
 import { useAgentTab } from "@/components/agents/useAgentTab";
 import BackupConfigFields from "@/components/backups/BackupConfigFields.vue";
+import BackupLayoutSummary from "@/components/backups/BackupLayoutSummary.vue";
 import BackupPolicyDialog from "@/components/backups/BackupPolicyDialog.vue";
 import BackupReadiness from "@/components/backups/BackupReadiness.vue";
 import BackupRunPanel from "@/components/backups/BackupRunPanel.vue";
 import {
   HOLD_CAUSE,
   TRIGGERS,
+  VSS_METHOD,
+  compressionText,
   deletePointPrompt,
+  fileCheckText,
+  isVolumeMethod,
   pointTime,
   returnFocus,
   copy,
@@ -28,6 +33,8 @@ import {
   needsReload,
   pointLabel,
   reloadState,
+  restoreChoice,
+  restoreChoices,
   runStatus,
   syncLabel,
   syncState,
@@ -54,47 +61,55 @@ const approval = ref(null),
   uuid = ref(""),
   targetSize = ref(""),
   targetSector = ref(null),
+  restoreVolume = ref(""),
   confirmed = ref(false);
 const targets = ref([]),
   targetId = ref(""),
   loadingTargets = ref(false);
 let actionGeneration = 0,
   checkTimer = null;
-const { selectedAgent, formatDate, error, errorMessage, loading, load } =
-  useAgentTab({
-    fetch: (id) => api.get(`/${id}/`),
-    accept: (data) => {
-      // unsaved edits and pending resets survive a reload
-      const next = reloadState(
-        info.value?.effective?.fields,
-        form.value,
-        resets.value,
-        data.effective?.fields,
-      );
-      info.value = data;
-      form.value = next.form;
-      resets.value = next.resets;
-      if (data.can_manage && !targetRows.value.length)
-        imaging
-          .get("/targets/", { silent: true })
-          .then((rows) => (targetRows.value = rows))
-          .catch(() => {});
-    },
-    clear: () => {
-      actionGeneration += 1;
-      clearTimeout(checkTimer);
-      info.value = null;
-      approval.value = null;
-      grant.value = null;
-      resets.value = [];
-      shownRun.value = null;
-      assignPolicies.value = null;
-      message.value = "";
-      busy.value = false;
-    },
-    forbidden: "Your role cannot view system images for this device.",
-    failed: "System images could not be loaded.",
-  });
+const {
+  selectedAgent,
+  agentPlatform,
+  formatDate,
+  error,
+  errorMessage,
+  loading,
+  load,
+} = useAgentTab({
+  fetch: (id) => api.get(`/${id}/`),
+  accept: (data) => {
+    // unsaved edits and pending resets survive a reload
+    const next = reloadState(
+      info.value?.effective?.fields,
+      form.value,
+      resets.value,
+      data.effective?.fields,
+    );
+    info.value = data;
+    form.value = next.form;
+    resets.value = next.resets;
+    if (data.can_manage && !targetRows.value.length)
+      imaging
+        .get("/targets/", { silent: true })
+        .then((rows) => (targetRows.value = rows))
+        .catch(() => {});
+  },
+  clear: () => {
+    actionGeneration += 1;
+    clearTimeout(checkTimer);
+    info.value = null;
+    approval.value = null;
+    grant.value = null;
+    resets.value = [];
+    shownRun.value = null;
+    assignPolicies.value = null;
+    message.value = "";
+    busy.value = false;
+  },
+  forbidden: "Your role cannot view system images for this device.",
+  failed: "System images could not be loaded.",
+});
 const writable = computed(
   () =>
     info.value?.can_manage &&
@@ -152,7 +167,14 @@ const isLinuxOffline = (image) =>
 const isMac = (image) => image?.native?.method === "macos-timemachine-disk-v1";
 const isWindows = (image) => image?.native?.method === "windows-wbadmin-tar-v1";
 const isFiles = (image) => image?.native?.method === FILES_METHOD;
-const needsTargetDisk = (image) => isWindows(image) || isFiles(image);
+const isVss = (image) => image?.native?.method === VSS_METHOD;
+const isVolumes = (image) => isVolumeMethod(image?.native?.method);
+const needsTargetDisk = (image) => isWindows(image) || isVolumes(image);
+// a restore of a volume point writes its system disk or one other volume
+const choices = computed(() => restoreChoices(approval.value?.image?.native));
+const choice = computed(() =>
+  restoreChoice(approval.value?.image?.native, restoreVolume.value),
+);
 const showLegacyPairing = computed(
   () =>
     !native.value?.method ||
@@ -161,7 +183,7 @@ const showLegacyPairing = computed(
 );
 const nativeCommand = computed(() => {
   const current = grant.value;
-  if (!current?.image?.native?.method || isFiles(current.image)) return "";
+  if (!current?.image?.native?.method || isVolumes(current.image)) return "";
   const verb = current.mode === "restore" ? "imaging-fetch" : "imaging-capture";
   const iface =
     current.network_mode === "internal"
@@ -312,6 +334,7 @@ async function authorize(mode, image = null) {
   uuid.value = mode === "capture" ? image?.native?.device_uuid || "" : "";
   targetSize.value = "";
   targetSector.value = null;
+  restoreVolume.value = "";
   confirmed.value = false;
   targetId.value = mode === "restore" ? selection.agent : "";
   targets.value = [];
@@ -343,7 +366,7 @@ async function authorize(mode, image = null) {
   }
 }
 watch(
-  [uuid, disk, targetId, targetSize, targetSector],
+  [uuid, disk, targetId, targetSize, targetSector, restoreVolume],
   () => (confirmed.value = false),
   {
     flush: "sync",
@@ -365,6 +388,8 @@ function issue() {
       raw_size: Number(targetSize.value),
       sector_size: targetSector.value,
     });
+  if (mode === "restore" && choice.value.mount)
+    body.volume = choice.value.mount;
   return action(
     (id, current) =>
       stepUpCall($q, (config) =>
@@ -597,7 +622,10 @@ function deleteImage(image) {
             :effective="info.effective"
             :targets="targetOptions"
             :internal="info.storage.internal"
-            :volumes="isFiles(info.capability) ? (native.volumes ?? []) : null"
+            :volumes="
+              isVolumes(info.capability) ? (native.volumes ?? []) : null
+            "
+            :windows="agentPlatform === 'windows'"
             :suspended="info.hooks_suspended ?? []"
             :can-run-scripts="info.can_run_scripts ?? false"
             :agent-id="selectedAgent"
@@ -737,8 +765,8 @@ function deleteImage(image) {
             <q-item-label v-if="row.native?.scope" caption>{{
               row.native.scope
             }}</q-item-label>
-            <template v-if="isFiles(row)">
-              <q-item-label caption
+            <template v-if="isVolumes(row)">
+              <q-item-label v-if="isFiles(row)" caption
                 >Volumes ·
                 {{ pointVolumes(row.native).join(", ") }}</q-item-label
               >
@@ -746,7 +774,7 @@ function deleteImage(image) {
                 >Not backed up on this device ·
                 {{ row.native.missing.join(", ") }}</q-item-label
               >
-              <q-item-label v-if="row.native.report" caption
+              <q-item-label v-if="isFiles(row) && row.native.report" caption
                 >Changed while read {{ row.native.report.changed }} · vanished
                 {{ row.native.report.vanished }} · skipped
                 {{ row.native.report.skipped }}</q-item-label
@@ -759,11 +787,7 @@ function deleteImage(image) {
               Server storage · {{ row.native.storage_encryption }}
             </q-item-label>
             <q-item-label caption>
-              {{
-                row.compression === "gzip"
-                  ? `Gzip (level ${row.compression_level})`
-                  : "Uncompressed"
-              }}
+              {{ compressionText(row) }}
               <template v-if="row.verified_at">
                 · {{ row.size?.toLocaleString() }} stored bytes ·
                 {{ row.raw_size?.toLocaleString() }} raw bytes
@@ -782,6 +806,20 @@ function deleteImage(image) {
               >Verified {{ formatDate(row.verified_at) }} · Raw SHA-256
               {{ row.raw_sha256 || row.sha256 }}</q-item-label
             >
+            <q-item-label
+              v-if="row.status === 'verified' && row.native?.file_check"
+              caption
+              >{{ fileCheckText(row.native.file_check) }}</q-item-label
+            >
+            <q-expansion-item
+              v-if="row.native?.layout_summary"
+              dense
+              dense-toggle
+              label="Disk layout"
+              class="q-mt-xs"
+            >
+              <BackupLayoutSummary :native="row.native" />
+            </q-expansion-item>
           </q-item-section>
           <q-item-section side>
             <q-toggle
@@ -893,19 +931,43 @@ function deleteImage(image) {
           label="Target device"
           class="q-mb-sm"
         />
-        <template v-if="approval.mode === 'restore' && isFiles(approval.image)">
+        <template
+          v-if="approval.mode === 'restore' && isVolumes(approval.image)"
+        >
+          <q-select
+            v-if="choices.length > 1"
+            v-model="restoreVolume"
+            :options="choices"
+            option-value="mount"
+            option-label="label"
+            emit-value
+            map-options
+            outlined
+            dense
+            label="Restore"
+            class="q-mb-sm"
+          />
           <p>
-            {{ approval.image.native.recovery }} The target disk must be blank,
-            hold at least
-            {{ approval.image.native.min_target_size?.toLocaleString() }} bytes
-            and use {{ approval.image.native.sector_size }}-byte logical
-            sectors. Enter the target device UUID, the target disk ID and the
-            size and sector size that
+            <template v-if="!choice.mount">{{
+              approval.image.native.recovery
+            }}</template>
+            The target disk must be blank, hold at least
+            {{ choice.min_size?.toLocaleString() }} bytes and use
+            {{ choice.sector_size }}-byte logical sectors. Enter the target
+            device UUID, the target disk ID and the size and sector size that
             <code
               >python3 ulrmm_image_recovery.py --identify restore --disk-id
               DISK_ID</code
             >
             reports for that disk.
+          </p>
+          <p v-if="choice.mount">
+            The volume is written to the target disk as its only partition. Keep
+            the original disk detached: the restored disk carries the same
+            identifiers.
+          </p>
+          <p v-else-if="isVss(approval.image)">
+            A system restore rebuilds the system disk only.
           </p>
           <p>
             The restore writes before the whole point is checked. Check all
@@ -1002,9 +1064,11 @@ function deleteImage(image) {
           v-if="approval.mode === 'restore'"
           v-model="confirmed"
           :label="
-            isFiles(approval.image)
-              ? `I authorize partitioning ${disk || 'the selected disk'} on ${targetId} and writing this point to it.`
-              : `I authorize overwriting ${disk || 'the selected disk'} on ${targetId} with this image.`
+            !isVolumes(approval.image)
+              ? `I authorize overwriting ${disk || 'the selected disk'} on ${targetId} with this image.`
+              : choice.mount
+                ? `I authorize partitioning ${disk || 'the selected disk'} on ${targetId} and writing volume ${choice.mount} of this point to it.`
+                : `I authorize partitioning ${disk || 'the selected disk'} on ${targetId} and writing this point to it.`
           "
         />
         <p v-if="message" role="alert">{{ message }}</p>
@@ -1067,13 +1131,15 @@ function deleteImage(image) {
             DISK_ID --network-mode {{ grant.network_mode
             }}<template v-if="grant.network_mode === 'internal'">
               --interface wg0</template
-            ><template v-if="grant.mode === 'restore' && !isFiles(grant.image)">
+            ><template
+              v-if="grant.mode === 'restore' && !isVolumes(grant.image)"
+            >
               --staging-dir STAGING_DIRECTORY</template
             ></code
           >
           and supply the token via the prompt or standard input.
         </p>
-        <p v-if="grant.mode === 'restore' && isFiles(grant.image)">
+        <p v-if="grant.mode === 'restore' && isVolumes(grant.image)">
           The helper asks you to type
           <code>RESTORE {{ grant.claim }} {{ grant.disk }}</code> before it
           writes.

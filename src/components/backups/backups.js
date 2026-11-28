@@ -6,6 +6,7 @@
 
 import { nextTick } from "vue";
 import {
+  FILES_METHOD,
   sameVolumes,
   volumesPayload,
 } from "@/components/agents/imagingVolumes";
@@ -40,12 +41,19 @@ const FIELD_LABELS = {
   smart: "SMART check",
   rpo_hours: "Recovery point objective",
   alert_failures: "Failures before an alert",
+  exclude_paging_files: "Leave out paging files",
+  vss_writer_failure: "When a VSS writer fails",
 };
 
 // keys without a label, such as the policy body's own, read as words
 export const fieldLabel = (key) =>
   FIELD_LABELS[key] ??
   `${key.charAt(0).toUpperCase()}${key.slice(1).replaceAll("_", " ")}`;
+
+// a device form shows these only on Windows; policies reach every platform
+const WINDOWS_KEYS = ["exclude_paging_files", "vss_writer_failure"];
+export const fieldShown = (key, windows) =>
+  windows || !WINDOWS_KEYS.includes(key);
 
 // the fields of the editor, by section, in display order
 export const GROUPS = [
@@ -88,6 +96,7 @@ export const GROUPS = [
       "smart",
     ],
   },
+  { label: "Windows", keys: WINDOWS_KEYS },
   { label: "Alerts", keys: ["rpo_hours", "alert_failures"] },
 ];
 export const EDITED = GROUPS.flatMap((group) => group.keys);
@@ -122,6 +131,8 @@ export const DEFAULTS = {
   smart: "warn",
   rpo_hours: 0,
   alert_failures: 3,
+  exclude_paging_files: true,
+  vss_writer_failure: "warn",
 };
 
 // plain inputs: numbers with their bounds, choices with their labels
@@ -161,11 +172,16 @@ export const CHOICES = {
     { value: "abort", label: "Abort the backup" },
     { value: "off", label: "Do not check" },
   ],
+  vss_writer_failure: [
+    { value: "warn", label: "Warn" },
+    { value: "fail", label: "Fail" },
+  ],
 };
 export const SWITCHES = [
   "stop_at_window_end",
   "pause_on_battery",
   "keep_awake",
+  "exclude_paging_files",
 ];
 export const HINTS = {
   auto_setup: "What the agent may set up on its own before a backup",
@@ -179,6 +195,7 @@ export const HINTS = {
   pause_on_battery: "Pause a running backup on battery power",
   keep_awake: "Keep the device awake while a backup runs",
   smart: "Disk health check before each backup",
+  exclude_paging_files: "Leave out pagefile.sys, hiberfil.sys and swapfile.sys",
 };
 
 export const SCOPES = {
@@ -487,13 +504,24 @@ export const HOLD_CAUSE = {
   unknown: "the device's memberships changed",
 };
 
-export const CHECK_STATE = {
+const CHECK_STATE = {
   ok: { label: "Passed", icon: "check_circle", color: "positive" },
   fixed: { label: "Fixed", icon: "build_circle", color: "positive" },
   missing: { label: "Missing", icon: "cancel", color: "negative" },
   failed: { label: "Failed", icon: "error", color: "negative" },
   manual: { label: "Manual step", icon: "pan_tool", color: "warning" },
 };
+const CHECK_NOTE = { label: "Note", icon: "info", color: "warning" };
+
+// a manual check that blocks nothing and names no step is only a note
+export const checkState = (check) =>
+  check.state === "manual" && !check.blocking && !check.fix
+    ? CHECK_NOTE
+    : (CHECK_STATE[check.state] ?? {
+        label: check.state,
+        icon: "help",
+        color: "grey",
+      });
 
 const ISO_DAYS = ["", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
@@ -555,12 +583,87 @@ export const TRIGGERS = {
   manual: "Manual",
   event: "Event",
 };
+export const VSS_METHOD = "windows-vss-volumes-v1";
 const METHODS = {
   "windows-wbadmin-tar-v1": "Windows system image",
+  [VSS_METHOD]: "Windows volumes (VSS)",
   "linux-offline-disk-v1": "Offline Linux disk",
   "linux-files-v1": "Linux live backup",
   "macos-timemachine-disk-v1": "macOS Time Machine disk",
 };
+
+// methods that back up selected volumes and restore with the recovery helper
+export const isVolumeMethod = (method) =>
+  method === FILES_METHOD || method === VSS_METHOD;
+
+const ROLES = {
+  esp: "EFI system",
+  msr: "Microsoft reserved",
+  windows: "Windows",
+  recovery: "Recovery",
+  data: "Data",
+  other: "Other",
+};
+
+// one row per partition of the layout the server stored for a Windows point
+export const layoutRows = (native) =>
+  (native?.layout_summary?.disks ?? []).flatMap((disk) =>
+    (disk.partitions ?? []).map((part) => ({
+      disk: disk.guid,
+      system: !!disk.system,
+      number: part.number,
+      role: ROLES[part.role] ?? part.role,
+      fs: part.fs || "",
+      mount: part.mount || "",
+      size: part.length,
+      imaged: !!part.imaged,
+    })),
+  );
+
+const MIB = 1024 ** 2;
+
+// what a restore grant writes: the system disk, or one backed-up volume of
+// another disk as the only partition of a blank disk (its length plus 2 MiB)
+export function restoreChoices(native) {
+  const disks = native?.layout_summary?.disks ?? [];
+  return [
+    {
+      label: "System disk",
+      mount: "",
+      sector_size: native?.sector_size,
+      min_size: native?.min_target_size,
+    },
+    ...disks
+      .filter((disk) => !disk.system)
+      .flatMap((disk) =>
+        (disk.partitions ?? [])
+          .filter((part) => part.imaged && part.mount)
+          .map((part) => ({
+            label: `Volume ${part.mount}, ${fmtBytes(part.length)}`,
+            mount: part.mount,
+            sector_size: disk.sector_size,
+            min_size: part.length + 2 * MIB,
+          })),
+      ),
+  ];
+}
+
+// the entry of the chosen mount; an empty or unknown mount is the system disk
+export function restoreChoice(native, mount) {
+  const choices = restoreChoices(native);
+  return choices.find((item) => item.mount === mount) ?? choices[0];
+}
+
+export const fileCheckText = ({ files }) =>
+  files
+    ? `${files} ${files === 1 ? "file" : "files"} checked against the snapshot`
+    : "No file was eligible for the file check";
+
+export function compressionText({ compression, compression_level: level }) {
+  if (compression === "gzip") return `Gzip (level ${level})`;
+  if (compression === "zstd") return `Zstandard (level ${level})`;
+  return "Uncompressed";
+}
 
 // trigger, method and, once verified, the new and reused stored bytes; every
 // native point is a full part list, reused bytes are the stored rest
@@ -755,6 +858,7 @@ const WARNING_CODES = {
   smart: "SMART warning",
   hook: "A hook reported a problem",
   window: "The backup window ends soon",
+  vss: "VSS reported a problem",
   other: "Warning",
 };
 export const warningText = (warning) =>

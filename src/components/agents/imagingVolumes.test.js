@@ -130,6 +130,24 @@ describe("volumeRows", () => {
     ]);
   });
 
+  it("names and keys volumes without a drive letter apart", () => {
+    const rows = volumeRows(
+      [
+        { id: "vol-c", mount: "C:", kind: "system" },
+        { id: "vol-efi", mount: "", kind: "system" },
+        { id: "vol-re", mount: "", kind: "system" },
+      ],
+      ["E:"],
+    );
+    expect(rows.map((row) => row.label)).toEqual([
+      "C:",
+      "No drive letter",
+      "No drive letter",
+      "E:",
+    ]);
+    expect(new Set(rows.map((row) => row.key)).size).toBe(4);
+  });
+
   it("labels the other kinds and consistencies", () => {
     const rows = volumeRows([
       {
@@ -141,14 +159,22 @@ describe("volumeRows", () => {
       { mount: "/data", kind: "unsupported", consistency: "" },
       { mount: "/home", kind: "extra", consistency: "lvm-snapshot" },
       { mount: "/var", kind: "extra", consistency: "btrfs-snapshot" },
+      { mount: "D:", kind: "extra", consistency: "vss-snapshot" },
     ]);
     expect(rows.map((row) => [row.status, row.consistencyLabel])).toEqual([
       ["Not mounted", ""],
       ["Not supported", ""],
       ["Extra volume", "LVM snapshot, point in time"],
       ["Extra volume", "Btrfs snapshot, point in time"],
+      ["Extra volume", "VSS snapshot, point in time"],
     ]);
-    expect(rows.map((row) => row.tickable)).toEqual([true, false, true, true]);
+    expect(rows.map((row) => row.tickable)).toEqual([
+      true,
+      false,
+      true,
+      true,
+      true,
+    ]);
   });
 });
 

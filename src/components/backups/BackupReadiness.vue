@@ -7,7 +7,7 @@ import { endpoint } from "@/api/http";
 import { serverErrors } from "@/components/vault/stepUp";
 import { copyOutput } from "@/utils/helpers";
 import { notifyError, notifySuccess } from "@/utils/notify";
-import { CHECK_STATE } from "./backups";
+import { checkState as state } from "./backups";
 
 const props = defineProps({
   agentId: { type: String, required: true },
@@ -20,12 +20,6 @@ const emit = defineEmits(["requested"]);
 const api = endpoint("/imaging");
 const sending = ref(false);
 
-const state = (check) =>
-  CHECK_STATE[check.state] ?? {
-    label: check.state,
-    icon: "help",
-    color: "grey",
-  };
 // a non-blocking check that is not met only warns
 const color = (check) =>
   ["ok", "fixed"].includes(check.state) || check.blocking

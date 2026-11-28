@@ -21,6 +21,7 @@ import {
   copy,
   fieldLabel,
   fieldMark,
+  fieldShown,
   originLabel,
   returnFocus,
 } from "./backups";
@@ -35,6 +36,8 @@ const props = defineProps({
   internal: Boolean,
   // device mode: the volumes the device reports, for the volume table
   volumes: { type: Array, default: null },
+  // device mode: the device runs Windows
+  windows: Boolean,
   // hooks_suspended of the device or policy answer
   suspended: { type: Array, default: () => [] },
   canRunScripts: { type: Boolean, default: true },
@@ -72,7 +75,9 @@ const shownIn = (keys) =>
   keys.filter((key) =>
     policy.value
       ? true
-      : key in fields.value && (key !== "volumes" || props.volumes),
+      : key in fields.value &&
+        (key !== "volumes" || props.volumes) &&
+        fieldShown(key, props.windows),
   );
 const groups = computed(() =>
   GROUPS.map((group) => ({ ...group, keys: shownIn(group.keys) })).filter(
@@ -228,9 +233,13 @@ function closePreview() {
             dense
             :label="fieldLabel(key)"
             :hint="
-              key === 'compression' && modelValue.compression === 'none'
-                ? 'Uncompressed Linux live backups also store their alignment padding.'
-                : HINTS[key]
+              key !== 'compression'
+                ? HINTS[key]
+                : windows && volumes
+                  ? 'Windows volume backups use Zstandard level 3 unless set to None; the level does not apply.'
+                  : modelValue.compression === 'none'
+                    ? 'Uncompressed Linux live backups also store their alignment padding.'
+                    : HINTS[key]
             "
             :disable="off(key)"
             @update:model-value="update(key, $event)"
@@ -382,6 +391,13 @@ function closePreview() {
               :disable="off(key)"
               @update:model-value="update(key, $event ?? [])"
             />
+            <p
+              v-if="!policy && windows"
+              class="text-caption rmm-muted q-mb-none"
+            >
+              The system disk is always included. Select other volumes by drive
+              letter.
+            </p>
           </template>
           <template v-else-if="key === 'hooks'">
             <p v-if="!canRunScripts" class="text-caption rmm-muted q-mb-xs">

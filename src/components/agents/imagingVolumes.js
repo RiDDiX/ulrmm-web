@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 RiDDiX / Maximilian Hammerschmid
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-// Volume selection of the live Linux backup: table rows, the saved list and
-// point labels. No component state, so it can be tested alone.
+// Volume selection of the Linux live and Windows VSS backups: table rows, the
+// saved list and point labels. No component state, so it can be tested alone.
 
 export const FILES_METHOD = "linux-files-v1";
 const SELECTABLE = ["extra", "unmounted"];
@@ -17,12 +17,16 @@ const CONSISTENCY = {
   live: "Live, consistent per file",
   "lvm-snapshot": "LVM snapshot, point in time",
   "btrfs-snapshot": "Btrfs snapshot, point in time",
+  "vss-snapshot": "VSS snapshot, point in time",
 };
 
 // one row per reported volume plus one per selector that matches none
 export function volumeRows(volumes = [], selected = []) {
   const rows = volumes.map((volume) => ({
     ...volume,
+    // EFI and recovery volumes of Windows have no drive letter
+    key: `${volume.kind}:${volume.mount}:${volume.id ?? ""}`,
+    label: volume.mount || "No drive letter",
     status: STATUS[volume.kind] ?? volume.kind,
     consistencyLabel: CONSISTENCY[volume.consistency] ?? "",
     locked: volume.kind === "system",
@@ -36,6 +40,8 @@ export function volumeRows(volumes = [], selected = []) {
     if (!known.has(mount))
       rows.push({
         mount,
+        key: `:${mount}:`,
+        label: mount,
         fs: "",
         kind: "",
         reason: "",

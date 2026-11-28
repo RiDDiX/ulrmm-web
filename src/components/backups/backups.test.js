@@ -6,6 +6,15 @@ import { computed, reactive } from "vue";
 import {
   DEFAULTS,
   EDITED,
+  GROUPS,
+  checkState,
+  compressionText,
+  fieldShown,
+  fileCheckText,
+  restoreChoice,
+  restoreChoices,
+  isVolumeMethod,
+  layoutRows,
   deleteMessage,
   deletePointPrompt,
   deviceWins,
@@ -45,7 +54,7 @@ import {
   syncState,
   valueText,
 } from "@/components/backups/backups";
-import { NO_VALUE } from "@/utils/format";
+import { fmtBytes, NO_VALUE } from "@/utils/format";
 
 const at = (iso) => `at ${iso}`;
 
@@ -838,5 +847,267 @@ describe("policy review and hook edits", () => {
         config: { hooks: [{ script_id: 1, args: [], env_vars: [] }] },
       }).config.hooks,
     ).toHaveLength(1);
+  });
+});
+
+describe("Windows VSS points", () => {
+  const SYSTEM = "6a3c2b1d-0e9f-4a8b-9c7d-5e4f3a2b1c0d";
+  const DATA = "f1e2d3c4-b5a6-4978-8a9b-0c1d2e3f4a5b";
+  const native = {
+    method: "windows-vss-volumes-v1",
+    layout_summary: {
+      firmware: "uefi",
+      disks: [
+        {
+          guid: SYSTEM,
+          system: true,
+          style: "gpt",
+          size: 68719476736,
+          sector_size: 512,
+          partitions: [
+            {
+              number: 1,
+              role: "esp",
+              fs: "FAT32",
+              mount: "",
+              length: 209715200,
+              imaged: true,
+            },
+            {
+              number: 2,
+              role: "msr",
+              fs: "",
+              mount: "",
+              length: 16777216,
+              imaged: false,
+            },
+            {
+              number: 3,
+              role: "windows",
+              fs: "NTFS",
+              mount: "C:",
+              length: 67000000000,
+              imaged: true,
+            },
+            {
+              number: 4,
+              role: "recovery",
+              fs: "NTFS",
+              mount: "",
+              length: 700000000,
+              imaged: true,
+            },
+          ],
+        },
+        {
+          guid: DATA,
+          system: false,
+          style: "gpt",
+          size: 1000204886016,
+          sector_size: 512,
+          partitions: [
+            {
+              number: 2,
+              role: "data",
+              fs: "NTFS",
+              mount: "D:",
+              length: 999000000000,
+              imaged: true,
+            },
+            {
+              number: 3,
+              role: "future",
+              fs: "ReFS",
+              mount: "E:",
+              length: 1000000,
+              imaged: false,
+            },
+          ],
+        },
+      ],
+    },
+  };
+
+  it("labels the method", () => {
+    expect(pointLabel({ trigger: "schedule", native })).toBe(
+      "Scheduled · Windows volumes (VSS)",
+    );
+  });
+  it("treats files and VSS as volume methods", () => {
+    expect(isVolumeMethod("linux-files-v1")).toBe(true);
+    expect(isVolumeMethod("windows-vss-volumes-v1")).toBe(true);
+    expect(isVolumeMethod("windows-wbadmin-tar-v1")).toBe(false);
+    expect(isVolumeMethod("linux-offline-disk-v1")).toBe(false);
+    expect(isVolumeMethod(undefined)).toBe(false);
+  });
+  it("lists one layout row per partition with role and imaged flag", () => {
+    const rows = layoutRows(native);
+    expect(rows.map((row) => [row.disk, row.number, row.role])).toEqual([
+      [SYSTEM, 1, "EFI system"],
+      [SYSTEM, 2, "Microsoft reserved"],
+      [SYSTEM, 3, "Windows"],
+      [SYSTEM, 4, "Recovery"],
+      [DATA, 2, "Data"],
+      [DATA, 3, "future"],
+    ]);
+    expect(rows.map((row) => row.imaged)).toEqual([
+      true,
+      false,
+      true,
+      true,
+      true,
+      false,
+    ]);
+    expect(rows[1]).toEqual({
+      disk: SYSTEM,
+      system: true,
+      number: 2,
+      role: "Microsoft reserved",
+      fs: "",
+      mount: "",
+      size: 16777216,
+      imaged: false,
+    });
+    expect(rows[4]).toMatchObject({ system: false, fs: "NTFS", mount: "D:" });
+  });
+  it("has no layout rows without a summary", () => {
+    expect(layoutRows(null)).toEqual([]);
+    expect(layoutRows({ method: "linux-files-v1" })).toEqual([]);
+    expect(layoutRows({ layout_summary: { disks: [] } })).toEqual([]);
+    expect(
+      layoutRows({ layout_summary: { disks: [{ guid: SYSTEM }] } }),
+    ).toEqual([]);
+  });
+  it("words the file check", () => {
+    expect(fileCheckText({ files: 32, eligible: 1234 })).toBe(
+      "32 files checked against the snapshot",
+    );
+    expect(fileCheckText({ files: 1, eligible: 1 })).toBe(
+      "1 file checked against the snapshot",
+    );
+    expect(fileCheckText({ files: 0, eligible: 0 })).toBe(
+      "No file was eligible for the file check",
+    );
+  });
+  it("names the zstd codec of VSS points", () => {
+    expect(compressionText({ compression: "zstd", compression_level: 3 })).toBe(
+      "Zstandard (level 3)",
+    );
+    expect(compressionText({ compression: "gzip", compression_level: 6 })).toBe(
+      "Gzip (level 6)",
+    );
+    expect(compressionText({ compression: "none", compression_level: 0 })).toBe(
+      "Uncompressed",
+    );
+  });
+  it("adds the Windows settings with defaults and labels", () => {
+    expect(GROUPS.find((group) => group.label === "Windows").keys).toEqual([
+      "exclude_paging_files",
+      "vss_writer_failure",
+    ]);
+    expect(DEFAULTS.exclude_paging_files).toBe(true);
+    expect(DEFAULTS.vss_writer_failure).toBe("warn");
+    expect(fieldLabel("vss_writer_failure")).toBe("When a VSS writer fails");
+    expect(fieldLabel("exclude_paging_files")).toBe("Leave out paging files");
+    expect(valueText("exclude_paging_files", false)).toBe("Off");
+  });
+  it("shows a manual check without a step that blocks nothing as a note", () => {
+    const osFamily = {
+      id: "win.os_family",
+      state: "manual",
+      blocking: false,
+      detail: "Windows build 26300 has no recorded lab proof yet.",
+    };
+    expect(checkState(osFamily).label).toBe("Note");
+    expect(checkState({ ...osFamily, fix: "Do this." }).label).toBe(
+      "Manual step",
+    );
+    expect(checkState({ ...osFamily, blocking: true }).label).toBe(
+      "Manual step",
+    );
+    expect(checkState({ state: "ok" }).label).toBe("Passed");
+    expect(checkState({ state: "odd" })).toEqual({
+      label: "odd",
+      icon: "help",
+      color: "grey",
+    });
+  });
+  it("offers the system disk and backed-up volumes of other disks", () => {
+    const GIB = 1024 ** 3;
+    const point = {
+      size: 68719476736,
+      sector_size: 512,
+      min_target_size: 68719493120,
+      layout_summary: {
+        disks: [
+          native.layout_summary.disks[0],
+          {
+            guid: DATA,
+            system: false,
+            sector_size: 512,
+            partitions: [
+              { number: 1, mount: "", length: GIB, imaged: true },
+              { number: 2, mount: "D:", length: 100 * GIB, imaged: true },
+              { number: 3, mount: "E:", length: GIB, imaged: false },
+            ],
+          },
+          {
+            guid: "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+            system: false,
+            sector_size: 4096,
+            partitions: [
+              { number: 1, mount: "F:", length: 2 * GIB, imaged: true },
+            ],
+          },
+        ],
+      },
+    };
+    const system = {
+      label: "System disk",
+      mount: "",
+      sector_size: 512,
+      min_size: 68719493120,
+    };
+    expect(restoreChoices(point)).toEqual([
+      system,
+      {
+        label: `Volume D:, ${fmtBytes(100 * GIB)}`,
+        mount: "D:",
+        sector_size: 512,
+        min_size: 100 * GIB + 2 * 1024 ** 2,
+      },
+      {
+        label: `Volume F:, ${fmtBytes(2 * GIB)}`,
+        mount: "F:",
+        sector_size: 4096,
+        min_size: 2 * GIB + 2 * 1024 ** 2,
+      },
+    ]);
+    // only the system disk: no other choice
+    const systemOnly = {
+      ...point,
+      layout_summary: { disks: [native.layout_summary.disks[0]] },
+    };
+    expect(restoreChoices(systemOnly)).toEqual([system]);
+    // no summary (not a VSS point): the system entry from the point itself
+    expect(restoreChoices({ ...point, layout_summary: undefined })).toEqual([
+      system,
+    ]);
+    expect(restoreChoices(undefined)).toHaveLength(1);
+    // the grant writes the chosen entry, the system disk unless a volume is known
+    expect(restoreChoice(point, "")).toEqual(system);
+    expect(restoreChoice(point, "F:")).toMatchObject({
+      mount: "F:",
+      sector_size: 4096,
+    });
+    expect(restoreChoice(point, "E:")).toEqual(system);
+    expect(restoreChoice(undefined, "D:").label).toBe("System disk");
+  });
+  it("shows the Windows settings of a device form only on Windows", () => {
+    expect(fieldShown("exclude_paging_files", true)).toBe(true);
+    expect(fieldShown("vss_writer_failure", true)).toBe(true);
+    expect(fieldShown("exclude_paging_files", false)).toBe(false);
+    expect(fieldShown("vss_writer_failure", false)).toBe(false);
+    expect(fieldShown("keep_awake", false)).toBe(true);
   });
 });
