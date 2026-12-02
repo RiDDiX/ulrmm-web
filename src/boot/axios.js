@@ -7,8 +7,61 @@ import { useAuthStore } from "@/stores/auth";
 import { useDashboardStore } from "@/stores/dashboard";
 import { humanizeFieldKey } from "@/utils/notify";
 
+// window._env_ is missing when /env-config.js is: nginx serves index.html
 export const getBaseUrl = () =>
-  import.meta.env.QUASAR_PROD ? window._env_.PROD_URL : import.meta.env.DEV_API;
+  import.meta.env.QUASAR_PROD
+    ? window._env_?.PROD_URL
+    : import.meta.env.DEV_API;
+
+// a request without any response: say why the browser got none
+export async function unreachableText() {
+  const base = getBaseUrl();
+  if (!base) {
+    return "Dashboard configuration is missing (env-config.js). Run the update again.";
+  }
+  const probe = new AbortController();
+  const timer = setTimeout(() => probe.abort(), 5000);
+  try {
+    // an opaque reply still proves DNS and TLS work, so CORS rejected the call
+    await fetch(`${base}/core/health/`, {
+      mode: "no-cors",
+      cache: "no-store",
+      signal: probe.signal,
+    });
+    return `The server ${base} answers, but the browser blocked the request. Open the dashboard at the address set during install.`;
+  } catch {
+    return `Cannot reach ${base}. Open it in a new tab once to accept its certificate, or check that the name resolves on this PC.`;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// sign-in step text. The login requests are silent: bad credentials arrive
+// as non_field_errors, anything else unknown shows the fallback
+export async function loginFailureText(err, fallback) {
+  const res = err?.response;
+  // without a base URL the request went to the dashboard's own origin, which
+  // answers with index.html or 405
+  if (!res || !getBaseUrl()) return unreachableText();
+  if (res.status >= 500) {
+    return `The server reported an error (HTTP ${res.status}). Try again later.`;
+  }
+  const body = res.data;
+  // the server's own sentence (400), e.g. an unreadable two-factor key; an
+  // HTML error page from the proxy is never shown
+  if (
+    res.status === 400 &&
+    typeof body === "string" &&
+    body &&
+    !body.trimStart().startsWith("<")
+  ) {
+    return body;
+  }
+  const list = body?.non_field_errors;
+  return Array.isArray(list) && typeof list[0] === "string"
+    ? list[0]
+    : fallback;
+}
 
 // drop the request body on reject. console.error would print
 // passwords and script inputs. callers use status and data

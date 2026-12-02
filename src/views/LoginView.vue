@@ -107,6 +107,7 @@
 import { computed, onBeforeUnmount, reactive, ref } from "vue";
 import type { QForm } from "quasar";
 import { useQuasar } from "quasar";
+import { loginFailureText } from "@/boot/axios";
 import { useAuthStore } from "@/stores/auth";
 import { useBrandingStore } from "@/stores/branding";
 import LoginCodePrompt from "@/views/LoginCodePrompt.vue";
@@ -140,25 +141,14 @@ function openPrompt(pending: { key: string; uri: string } | null) {
 }
 
 function logFailure(err: unknown) {
-  const status = (err as { response?: { status?: number } })?.response?.status;
-  console.error("login failed", status);
-}
-
-// bad credentials arrive as non_field_errors; no response at all means the
-// server is down; anything else shows the fallback
-function failureText(err: unknown, fallback: string): string {
-  const res = (err as { response?: { status?: number; data?: unknown } })
-    ?.response;
-  if (!res) return "The server cannot be reached. Try again.";
-  const body = res?.data;
-  // the server's own sentence (400), e.g. an unreadable two-factor key; a
-  // 502 from the proxy is an HTML page
-  if (res?.status === 400 && typeof body === "string" && body) return body;
-  const list = (body as { non_field_errors?: unknown } | null | undefined)
-    ?.non_field_errors;
-  return Array.isArray(list) && typeof list[0] === "string"
-    ? list[0]
-    : fallback;
+  const { response, config, code, message } = (err ?? {}) as {
+    response?: { status?: number };
+    config?: { baseURL?: string; url?: string };
+    code?: string;
+    message?: string;
+  };
+  const url = `${config?.baseURL ?? ""}${config?.url ?? ""}`;
+  console.error("login failed", response?.status, url, code, message);
 }
 
 // no key yet: the server holds a pending one and it is shown in the prompt.
@@ -181,7 +171,7 @@ async function offerNewKey() {
     logFailure(err);
     session.forgetEnrolToken();
     enrolment.value = null;
-    signInError.value = failureText(
+    signInError.value = await loginFailureText(
       err,
       "Two-factor setup could not be started. Try again.",
     );
@@ -197,7 +187,7 @@ async function submitCredentials() {
     else await offerNewKey();
   } catch (err) {
     logFailure(err);
-    signInError.value = failureText(err, "Bad credentials");
+    signInError.value = await loginFailureText(err, "Bad credentials");
   } finally {
     checking.value = false;
   }

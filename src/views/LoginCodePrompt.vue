@@ -77,6 +77,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import type { QForm } from "quasar";
 import { useRouter } from "vue-router";
 import { useQRCode } from "@vueuse/integrations/useQRCode";
+import { unreachableText } from "@/boot/axios";
 import DialogHeader from "@/components/ui/DialogHeader.vue";
 import { useAuthStore } from "@/stores/auth";
 import { copyOutput } from "@/utils/helpers";
@@ -137,9 +138,16 @@ async function submitCode() {
     // open, so onHidden never sees that case
     open.value = false;
   } catch (err) {
-    const res = (err as { response?: LoginFailure })?.response;
-    console.error("login failed", res?.status);
-    codeError.value = failureText(res);
+    const fail = err as {
+      response?: LoginFailure;
+      config?: { baseURL?: string; url?: string };
+      code?: string;
+      message?: string;
+    };
+    const res = fail?.response;
+    const url = `${fail?.config?.baseURL ?? ""}${fail?.config?.url ?? ""}`;
+    console.error("login failed", res?.status, url, fail?.code, fail?.message);
+    codeError.value = res ? failureText(res) : await unreachableText();
     code.value = "";
   } finally {
     busy.value = false;
@@ -149,9 +157,10 @@ async function submitCode() {
 type LoginFailure = { status: number; data?: unknown };
 
 // the login request is silent, so this is the only place the reason shows
-function failureText(res?: LoginFailure): string {
-  if (!res) return "The server cannot be reached; try again";
-  if (res.status >= 500) return "The server returned an error; try again";
+function failureText(res: LoginFailure): string {
+  if (res.status >= 500) {
+    return `The server reported an error (HTTP ${res.status}). Try again later.`;
+  }
   const { data } = res;
   if (res.status === 429) {
     return (data as { detail?: string })?.detail ?? "Too many attempts";
