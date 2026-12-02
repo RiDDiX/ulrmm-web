@@ -1,5 +1,15 @@
 # Web interface changelog
 
+## 1.02.12.2026 (2026-12-02)
+
+- network devices: type filter with counts, type and VLAN columns and a "Wrong VLAN" marker; the toner column shows the emptiest supply and opens the supplies view
+- network devices: new VLANs dialog per site with a VLANs tab (add, edit, delete, and import from UniFi/OPNsense when there is something to import) and a Check tab that lists every device and agent with its VLAN and whether its type is allowed there
+- network devices: supplies view for printers with model, serial number, status, errors, page counter and pages per day, and per supply a level bar in its colour, the last cartridge change, days left and a 90-day chart
+- network devices: the device form and "Add to network devices" in discovery ask for the type; choosing Printer with SNMP on adds a printer monitor
+- device page: the "Switch & VLAN" card shows the VLAN of the agent's site and warns when the agent's type is not allowed there
+- alerts: the type filter offers VLAN and the missing Backup type; notification routes offer the source "VLAN placement"
+- login: when the API cannot be reached, the message says whether the API answers but the browser blocked the request (CORS or a wrong dashboard address), cannot be reached at all (certificate, DNS or server down), or the dashboard configuration is missing; server errors show their HTTP status
+
 ## 1.28.11.2026 (2026-11-28)
 
 - device tab, Windows: the Backups tab lists the volumes of a Windows device with size, file system and the reason when a volume cannot be backed up; volumes of other disks are picked with a switch, volumes without a drive letter show "No drive letter"
