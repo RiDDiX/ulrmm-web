@@ -1,5 +1,9 @@
 # Web interface changelog
 
+## 2.02.12.2026 (2026-12-02)
+
+- No changes here; version kept in step with the other components
+
 ## 1.02.12.2026 (2026-12-02)
 
 - network devices: type filter with counts, type and VLAN columns and a "Wrong VLAN" marker; the toner column shows the emptiest supply and opens the supplies view
