@@ -140,6 +140,7 @@ export const SOURCES = [
   { value: "license", label: "Licenses and warranty" },
   { value: "laps", label: "Local admin" },
   { value: "backup", label: "Backups" },
+  { value: "vlan", label: "VLAN placement" },
 ];
 
 export const sourceLabel = (s: string) =>

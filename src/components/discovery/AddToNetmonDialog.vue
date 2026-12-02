@@ -32,6 +32,17 @@
             outlined
             :rules="[(v) => !!v?.trim() || 'Required']"
           />
+          <q-select
+            v-model="kind"
+            :options="DEVICE_KINDS"
+            label="Type"
+            hint="VLAN rules check devices by type"
+            emit-value
+            map-options
+            dense
+            outlined
+            :rules="[(v) => !!v || 'Required']"
+          />
           <div class="rmm-muted text-caption">
             Checks: ping{{
               device.open_ports?.length
@@ -58,6 +69,7 @@ import { useDialogPluginComponent } from "quasar";
 import DialogHeader from "@/components/ui/DialogHeader.vue";
 import RmmSelect from "@/components/ui/RmmSelect.vue";
 import { addDeviceToNetmon } from "@/api/discovery";
+import { DEVICE_KINDS } from "@/components/netmon/netmon";
 import { useSiteDropdown } from "@/composables/clients";
 import { notifySuccess } from "@/utils/notify";
 
@@ -72,6 +84,7 @@ getSiteOptions();
 const name = ref(
   props.device.snmp?.sysName || props.device.hostname || props.device.ip,
 );
+const kind = ref("other");
 const saving = ref(false);
 
 async function submit() {
@@ -80,6 +93,7 @@ async function submit() {
     const added = await addDeviceToNetmon(props.device.id, {
       site: site.value,
       name: name.value.trim(),
+      kind: kind.value,
     });
     notifySuccess(`${added.name} is now checked from the server`);
     onDialogOK(added);

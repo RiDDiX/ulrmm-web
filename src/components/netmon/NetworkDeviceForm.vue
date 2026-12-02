@@ -33,6 +33,17 @@
             outlined
             :rules="[(v) => !!v?.trim() || 'Required']"
           />
+          <q-select
+            v-model="form.kind"
+            :options="DEVICE_KINDS"
+            label="Type"
+            hint="VLAN rules check devices by type"
+            emit-value
+            map-options
+            dense
+            outlined
+            :rules="[(v) => !!v || 'Required']"
+          />
           <q-input
             v-model="form.host"
             label="IPv4 address"
@@ -415,13 +426,14 @@
 
 <script setup>
 import DialogActions from "@/components/ui/DialogActions.vue";
-import { computed, reactive, ref } from "vue";
+import { computed, reactive, ref, watch } from "vue";
 import { useDialogPluginComponent } from "quasar";
 import DialogHeader from "@/components/ui/DialogHeader.vue";
 import RmmSelect from "@/components/ui/RmmSelect.vue";
 import SecretInput from "@/components/ui/SecretInput.vue";
 import HelpTip from "@/components/ui/HelpTip.vue";
 import { saveNetworkDevice } from "@/api/netmon";
+import { DEVICE_KINDS } from "@/components/netmon/netmon";
 import { useSiteDropdown } from "@/composables/clients";
 import { notifySuccess } from "@/utils/notify";
 
@@ -472,6 +484,7 @@ function initialForm() {
   return {
     site: d?.site ?? null,
     name: d?.name ?? "",
+    kind: d?.kind ?? "other",
     host: d?.host ?? "",
     enabled: d?.enabled ?? true,
     maintenance_mode: d?.maintenance_mode ?? false,
@@ -502,6 +515,25 @@ const monitors = ref(
         ? { ...PRINTER_MONITOR, ...m }
         : { ...HTTP_MONITOR, ...m },
   ),
+);
+
+// Type Printer with SNMP on adds the toner monitor once, also when SNMP is
+// turned on second. Removed again, it stays removed; saved printers keep theirs
+let printerAdded = props.device?.kind === "printer";
+watch(
+  () => [form.kind, form.snmp_version],
+  ([kind, snmp]) => {
+    if (
+      kind !== "printer" ||
+      snmp === "off" ||
+      printerAdded ||
+      monitors.value.length >= MAX_MONITORS ||
+      monitors.value.some((m) => m.type === "printer")
+    )
+      return;
+    monitors.value.push({ ...PRINTER_MONITOR });
+    printerAdded = true;
+  },
 );
 
 function setScheme(m, scheme) {

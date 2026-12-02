@@ -586,7 +586,10 @@
               </q-card>
             </div>
 
-            <NetworkCard :info="summary.network_info" />
+            <NetworkCard
+              :info="summary.network_info"
+              :agent-id="summary.agent_id"
+            />
 
             <AssetCard
               :agent="summary"

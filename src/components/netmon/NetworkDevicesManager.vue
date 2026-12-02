@@ -39,7 +39,7 @@
           flat
           class="rmm-table"
           row-key="id"
-          :rows="rows"
+          :rows="shown"
           :columns="columns"
           :virtual-scroll="true"
           hide-pagination
@@ -50,6 +50,7 @@
           <template #top>
             <div class="rmm-toolbar full-width">
               <q-btn
+                v-if="canManage"
                 label="New device"
                 dense
                 unelevated
@@ -72,9 +73,37 @@
                   >Scan the server's networks for devices to add</q-tooltip
                 >
               </q-btn>
+              <q-btn
+                label="VLANs"
+                dense
+                flat
+                no-caps
+                icon="lan"
+                class="q-pl-sm q-pr-md"
+                @click="openVlans"
+              >
+                <q-tooltip
+                  >Which device types belong in which VLAN, per site</q-tooltip
+                >
+              </q-btn>
+              <q-select
+                v-model="kind"
+                :options="kindFilter"
+                label="Type"
+                dense
+                outlined
+                options-dense
+                emit-value
+                map-options
+                class="netmon-kind"
+              />
               <q-space />
               <span class="rmm-muted rmm-num">
-                {{ rows.length }}
+                {{
+                  kind === "all"
+                    ? rows.length
+                    : `${shown.length} of ${rows.length}`
+                }}
                 {{ rows.length === 1 ? "device" : "devices" }}
               </span>
             </div>
@@ -104,6 +133,13 @@
                 />
               </template>
               <EmptyState
+                v-else-if="rows.length"
+                class="full-width"
+                icon="filter_alt_off"
+                title="No devices of this type"
+                text="Pick another type, or All to see every device."
+              />
+              <EmptyState
                 v-else
                 class="full-width"
                 icon="router"
@@ -111,6 +147,7 @@
                 text="The server pings them, tries TCP ports and reads SNMP, but only in the networks it is attached to."
               >
                 <q-btn
+                  v-if="canManage"
                   dense
                   outline
                   no-caps
@@ -136,9 +173,31 @@
               {{ props.value }}
             </q-td>
           </template>
+          <template #body-cell-kind="props">
+            <q-td :props="props">
+              <q-icon
+                :name="kindMeta(props.row.kind).icon"
+                size="18px"
+                class="rmm-muted q-mr-xs"
+                aria-hidden="true"
+              />{{ props.value }}
+            </q-td>
+          </template>
           <template #body-cell-host="props">
             <q-td :props="props" class="rmm-mono">
               {{ props.value }}
+            </q-td>
+          </template>
+          <template #body-cell-vlan="props">
+            <q-td :props="props">
+              {{ props.value }}
+              <span
+                v-if="props.row.vlan_check?.status === 'warning'"
+                class="rmm-pill rmm-pill--warning q-ml-xs"
+              >
+                {{ VLAN_STATUS.warning.label }}
+                <q-tooltip>{{ props.row.vlan_check.message }}</q-tooltip>
+              </span>
             </q-td>
           </template>
           <template #body-cell-monitors="props">
@@ -156,16 +215,26 @@
           </template>
           <template #body-cell-toner="props">
             <q-td :props="props">
-              <template v-if="tonerList(props.row).length">
-                <span
-                  v-for="(t, i) in tonerList(props.row)"
-                  :key="i"
-                  class="rmm-pill q-mr-xs"
-                  :class="t.cls"
-                >
-                  {{ t.label }}
-                  <q-tooltip>{{ t.tip }}</q-tooltip>
+              <template v-if="props.value">
+                <span class="rmm-pill" :class="props.value.cls">
+                  <span class="netmon-toner">{{ props.value.name }}</span>
+                  {{ props.value.level }}
+                  <q-tooltip>{{ props.value.tip }}</q-tooltip>
                 </span>
+                <a
+                  v-if="props.value.more"
+                  href="#"
+                  role="button"
+                  class="rmm-link q-ml-xs"
+                  :aria-label="`All supplies of ${props.row.name}`"
+                  @click.prevent="supplies(props.row)"
+                  @keydown.space.prevent="supplies(props.row)"
+                  >+{{ props.value.more }}
+                  <q-tooltip
+                    >{{ props.value.more }} more in the Supplies
+                    dialog</q-tooltip
+                  ></a
+                >
               </template>
               <span v-else class="rmm-muted">—</span>
             </q-td>
@@ -181,6 +250,21 @@
           <template #body-cell-actions="props">
             <q-td :props="props" auto-width>
               <q-btn
+                v-if="props.row.last_result?.printer"
+                dense
+                flat
+                round
+                size="sm"
+                icon="invert_colors"
+                :aria-label="`Supplies of ${props.row.name}`"
+                @click="supplies(props.row)"
+              >
+                <q-tooltip
+                  >Supplies with levels, history and forecast</q-tooltip
+                >
+              </q-btn>
+              <q-btn
+                v-if="canManage"
                 dense
                 flat
                 round
@@ -194,6 +278,7 @@
                 <q-tooltip>Run all checks now and show the result</q-tooltip>
               </q-btn>
               <q-btn
+                v-if="canManage"
                 dense
                 flat
                 round
@@ -205,6 +290,7 @@
                 <q-tooltip>Edit this device</q-tooltip>
               </q-btn>
               <q-btn
+                v-if="canManage"
                 dense
                 flat
                 round
@@ -225,28 +311,51 @@
 </template>
 
 <script setup>
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { useDialogPluginComponent, useQuasar } from "quasar";
+import { useStore } from "vuex";
 import DialogHeader from "@/components/ui/DialogHeader.vue";
 import EmptyState from "@/components/ui/EmptyState.vue";
 import NetworkDeviceForm from "@/components/netmon/NetworkDeviceForm.vue";
+import PrinterSuppliesDialog from "@/components/netmon/PrinterSuppliesDialog.vue";
+import VlansDialog from "@/components/netmon/VlansDialog.vue";
 import DiscoveryManager from "@/components/discovery/DiscoveryManager.vue";
 import {
   fetchNetworkDevices,
   removeNetworkDevice,
   testNetworkDevice,
 } from "@/api/netmon";
+import {
+  VLAN_STATUS,
+  kindMeta,
+  kindOptions,
+  lowestSupply,
+  supplyLevel,
+  vlanText,
+} from "@/components/netmon/netmon";
 import { durationText, getTimeLapse } from "@/utils/format";
 import { notifySuccess } from "@/utils/notify";
 
 defineEmits(Array.from(useDialogPluginComponent.emits));
 const $q = useQuasar();
+const store = useStore();
 const { dialogRef, onDialogHide } = useDialogPluginComponent();
 
 const rows = ref([]);
 const loading = ref(false);
 const error = ref("");
 const testing = ref(null);
+const kind = ref("all");
+const kindFilter = computed(() => kindOptions(rows.value));
+const shown = computed(() =>
+  kind.value === "all"
+    ? rows.value
+    : rows.value.filter((r) => r.kind === kind.value),
+);
+// unset until the server sends the flag; it checks every call anyway
+const canManage = computed(
+  () => store.state.can_manage_network_devices !== false,
+);
 
 const STATUS = {
   pending: { label: "Pending", cls: "rmm-pill--neutral" },
@@ -277,9 +386,12 @@ function statusTip(row) {
 }
 
 const HEADER_TIPS = {
+  kind: "Device type; the site's VLAN rules check it",
   host: "IPv4 address the server checks",
+  vlan: "Site VLAN of the address (VLANs button); warns when the type does not belong there",
   checks: "Ping, TCP ports and SNMP set for this device",
-  monitors: "HTTP(S) and DNS monitors with their last result",
+  monitors:
+    "HTTP(S), DNS and printer monitors with their last result, plus VLAN when the device sits in the wrong one",
   result: "Outcome of the last check; hover a cell to read all of it",
   checked: "When the server last checked the device",
 };
@@ -317,28 +429,28 @@ function monitorText(m) {
   return `${m.label}: ${details.join(", ") || m.status}`;
 }
 
-// printer supplies: {name, level, max, percent (null = unknown), low}
-function tonerList(row) {
-  const p = row.last_result?.printer;
-  const mon = (row.monitors || []).find((m) => m.type === "printer");
-  const threshold = mon?.threshold ?? 15;
-  return (Array.isArray(p?.supplies) ? p.supplies : []).map((s) => {
-    const pct = s.percent ?? null;
-    const name = s.name || "Supply";
-    return {
-      label: pct === null ? `${name} ?` : `${name} ${pct}%`,
-      tip:
-        pct === null
-          ? `${name}: level not reported`
-          : `${name}: ${pct}% left, alert below ${threshold}%`,
-      cls:
-        pct === null
-          ? "rmm-pill--neutral"
-          : s.low
-            ? "rmm-pill--negative"
-            : "rmm-pill--positive",
-    };
-  });
+// the emptiest supply only; the Supplies dialog lists them all
+function toner(row) {
+  const supplies = row.last_result?.printer?.supplies;
+  const s = lowestSupply(supplies);
+  if (!s) return null;
+  const known = typeof s.percent === "number";
+  const name = s.name || "Supply";
+  const threshold =
+    (row.monitors || []).find((m) => m.type === "printer")?.threshold ?? 15;
+  return {
+    name,
+    level: known ? `${s.percent}%` : supplyLevel(s),
+    tip: known
+      ? `${name}: ${supplyLevel(s)}, alert at ${threshold}% or less`
+      : `${name}: ${supplyLevel(s)}, the printer reports no exact level`,
+    cls: !known
+      ? "rmm-pill--neutral"
+      : s.low
+        ? "rmm-pill--negative"
+        : "rmm-pill--positive",
+    more: supplies.length - 1,
+  };
 }
 
 // dev + probe results as text only
@@ -370,24 +482,52 @@ function resultText(result) {
 const columns = [
   { name: "status", label: "Status", field: "status", align: "left" },
   { name: "name", label: "Name", field: "name", align: "left", sortable: true },
+  {
+    name: "kind",
+    label: "Type",
+    field: (r) => kindMeta(r.kind).label,
+    align: "left",
+    sortable: true,
+  },
   { name: "host", label: "Address", field: "host", align: "left" },
+  {
+    name: "vlan",
+    label: "VLAN",
+    field: (r) => vlanText(r.vlan),
+    align: "left",
+  },
+  // text and pill cells wrap instead of widening the table
   {
     name: "site",
     label: "Client / Site",
     field: (r) => `${r.client_name} / ${r.site_name}`,
     align: "left",
     sortable: true,
+    style: "white-space: normal",
   },
-  { name: "checks", label: "Checks", field: checks, align: "left" },
-  { name: "monitors", label: "Monitors", field: "id", align: "left" },
-  { name: "toner", label: "Toner", field: "id", align: "left" },
+  {
+    name: "checks",
+    label: "Checks",
+    field: checks,
+    align: "left",
+    style: "white-space: normal",
+  },
+  {
+    name: "monitors",
+    label: "Monitors",
+    field: "id",
+    align: "left",
+    style: "white-space: normal",
+  },
+  { name: "toner", label: "Toner", field: toner, align: "left" },
   {
     name: "result",
     label: "Last result",
     field: (r) => resultText(r.last_result) || "—",
     align: "left",
+    // takes the room left over, cut with an ellipsis
     classes: "rmm-ellipsis-td",
-    style: "max-width: 420px",
+    style: "width: 25%",
   },
   {
     name: "checked",
@@ -418,6 +558,15 @@ function edit(device) {
 // discovery can add devices here
 function discover() {
   $q.dialog({ component: DiscoveryManager }).onDismiss(load);
+}
+
+// the VLAN column follows the site's VLANs
+function openVlans() {
+  $q.dialog({ component: VlansDialog }).onDismiss(load);
+}
+
+function supplies(device) {
+  $q.dialog({ component: PrinterSuppliesDialog, componentProps: { device } });
 }
 
 async function test(device) {
@@ -456,3 +605,15 @@ function remove(device) {
 
 onMounted(load);
 </script>
+
+<style scoped>
+.netmon-kind {
+  min-width: 170px;
+}
+
+.netmon-toner {
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+</style>

@@ -229,13 +229,17 @@ const SEVERITIES = toOptions({
   error: "Error",
 });
 const TYPES = [
-  "availability",
-  "check",
-  "task",
-  "custom",
-  "network",
-  "agent",
-].map((value) => ({ value, label: capitalize(value) }));
+  ["availability", "Availability"],
+  ["check", "Check"],
+  ["task", "Task"],
+  ["custom", "Custom"],
+  ["network", "Network"],
+  ["agent", "Agent"],
+  ["backup", "Backup"],
+  ["vlan", "VLAN"],
+].map(([value, label]) => ({ value, label }));
+const typeLabel = (type) =>
+  TYPES.find((t) => t.value === type)?.label ?? capitalize(type);
 const PERIODS = [
   [1, "1 Day Ago"],
   [7, "1 Week Ago"],
@@ -290,7 +294,7 @@ const COLUMNS = [
   column("client", "Client"),
   column("site", "Site"),
   column("hostname", "Agent"),
-  column("alert_type", "Type", { format: (type) => capitalize(type) }),
+  column("alert_type", "Type", { format: typeLabel }),
   column("severity", "Severity", {
     sort: (a, b) => severityRank(a) - severityRank(b),
   }),

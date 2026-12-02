@@ -65,6 +65,8 @@ const FIELDS = {
   can_manage_server_updates: [false, null],
   // "run task now" on policy tasks (role flag)
   can_run_autotasks: [false, null],
+  // network devices and VLANs (role flag); unset leaves it to the server
+  can_manage_network_devices: [null, "setNetmonManagePerm"],
   // built-in superuser or a superuser role
   is_superuser: [false, null],
 };
@@ -94,6 +96,7 @@ const DASHINFO_ALWAYS = [
   ["block_local_user_logon", "setBlockLocalUserLogon"],
   ["can_manage_server_updates", "setServerUpdatePerm"],
   ["can_run_autotasks", "setRunAutotasksPerm"],
+  ["can_manage_network_devices", "setNetmonManagePerm"],
   ["is_superuser", "setSuperuser"],
 ];
 

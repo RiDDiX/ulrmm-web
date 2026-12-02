@@ -331,12 +331,12 @@ export const ROLE_SECTIONS = [
       {
         key: "can_list_network_devices",
         label: "List Network Devices",
-        hint: "See network devices and their last check result.",
+        hint: "See network devices, the site VLANs and their last check result.",
       },
       {
         key: "can_manage_network_devices",
         label: "Manage Network Devices",
-        hint: "Add, edit, delete and test network devices. The server then pings and connects to addresses in its own networks.",
+        hint: "Add, edit, delete and test network devices and site VLANs. The server then pings and connects to addresses in its own networks.",
         needs: "can_list_network_devices",
       },
       {
