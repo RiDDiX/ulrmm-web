@@ -1,5 +1,12 @@
 # Web interface changelog
 
+## 1.06.12.2026 (2026-12-06)
+
+- Import: the note on a source read from a file gives the right order (first remove the old agent, then install the ulrmm agent) and shows on the source at once, not only once devices were imported
+- Import: after an import the client, site and default slots it filled are listed as assigned
+- Import: a source that has to be read again says so on its card instead of showing an error on every visit
+- Import: saving or deleting a source no longer blanks the page; after Send installer each source is polled by one status loop
+
 ## 2.02.12.2026 (2026-12-02)
 
 - No changes here; version kept in step with the other components
