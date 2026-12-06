@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { NO_VALUE } from "@/utils/format";
 import {
   count,
+  FILE_SOURCE_TEXT,
   IMPORT_FILE_MAX,
   importFileError,
   importSummary,
@@ -17,6 +18,7 @@ import {
   removalAskable,
   removalWaiting,
   saveErrors,
+  sendOpen,
   skippedByPart,
   withoutSiteText,
 } from "@/utils/importers";
@@ -162,6 +164,31 @@ describe("readOutcome", () => {
     expect(readOutcome("t1", { last_fetch: "t1", last_error: "500" })).toBe(
       "failed",
     );
+  });
+});
+
+describe("FILE_SOURCE_TEXT", () => {
+  it("removes the old agent before the ulrmm agent is installed", () => {
+    const remove = FILE_SOURCE_TEXT.indexOf("remove the old agent");
+    expect(remove).toBeGreaterThan(-1);
+    expect(FILE_SOURCE_TEXT.indexOf("install the ulrmm agent")).toBeGreaterThan(
+      remove,
+    );
+    expect(FILE_SOURCE_TEXT).toContain("Agent recovery");
+  });
+});
+
+describe("sendOpen", () => {
+  it("waits only for devices of the send without a state", () => {
+    const ids = new Set([1, 2]);
+    const rows = [
+      { id: 1, migrate_state: "sent" },
+      { id: 2, agent_id: "a", migrate_state: "" },
+      { id: 3, migrate_state: "" },
+    ];
+    expect(sendOpen(rows, ids)).toBe(false);
+    expect(sendOpen([{ id: 1, migrate_state: "" }], ids)).toBe(true);
+    expect(sendOpen([{ id: 1, migrate_state: "failed" }], ids)).toBe(false);
   });
 });
 

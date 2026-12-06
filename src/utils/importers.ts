@@ -199,6 +199,26 @@ export function importFileError(file?: { size: number } | null): string {
   return file.size > IMPORT_FILE_MAX ? "The file is larger than 64 MB." : "";
 }
 
+// the order matters: removing the old agent after the ulrmm agent is installed
+// takes this installation's remote-control agent with it
+export const FILE_SOURCE_TEXT =
+  "This source was read from a file, so there is no server to send installers through. " +
+  "First remove the old agent from each device by hand: its uninstaller also removes the remote-control agent, which is this installation's once the ulrmm agent is installed. " +
+  "Then install the ulrmm agent with a deployment link or by hand. " +
+  "A device links by host name and site when its agent enrolls; use Link enrolled agents for devices that enrolled earlier. " +
+  "If the ulrmm agent was installed first, run Agent recovery (Mesh Agent) on the device to repair remote control.";
+
+export interface SendRow {
+  id: number;
+  agent_id?: string | null;
+  migrate_state?: string;
+}
+
+// a device of the send that is neither linked nor has a state from the send yet
+export function sendOpen(rows: SendRow[], ids: Set<number>): boolean {
+  return rows.some((d) => ids.has(d.id) && !d.agent_id && !d.migrate_state);
+}
+
 function firstText(value: unknown): string {
   if (Array.isArray(value)) return firstText(value[0]);
   if (value && typeof value === "object")

@@ -207,6 +207,14 @@
           <span v-if="src.last_error" class="text-negative q-ml-sm">{{
             src.last_error
           }}</span>
+          <span v-if="planErrors[src.id]" class="text-negative q-ml-sm">{{
+            planErrors[src.id]
+          }}</span>
+        </q-card-section>
+        <q-card-section v-if="src.from_file" class="q-pt-none">
+          <q-banner dense rounded class="rmm-banner-warning">
+            {{ FILE_SOURCE_TEXT }}
+          </q-banner>
         </q-card-section>
 
         <template v-if="plans[src.id]">
@@ -311,6 +319,25 @@
                 />
               </q-expansion-item>
             </q-list>
+            <q-list
+              v-if="done[src.id]?.filled.length"
+              dense
+              bordered
+              separator
+              class="q-mt-sm"
+            >
+              <q-expansion-item
+                v-for="g in done[src.id].filled"
+                :key="g.label"
+                dense
+                :label="`${g.label}: ${g.total} assigned`"
+              >
+                <SkippedList
+                  :items="g.items"
+                  :more="g.total - g.items.length"
+                />
+              </q-expansion-item>
+            </q-list>
           </q-card-section>
         </template>
 
@@ -402,18 +429,6 @@
                 {{ removeWarning(src) }}
               </div>
             </div>
-            <q-banner
-              v-if="src.from_file"
-              dense
-              rounded
-              class="rmm-banner-warning q-mb-sm"
-            >
-              This source was read from a file, so there is no server to send
-              installers through. Install the ulrmm agent on each device with a
-              deployment link or by hand. A device links by host name and site
-              when its agent enrolls; use Link enrolled agents for devices that
-              enrolled earlier. Remove the old agent by hand.
-            </q-banner>
             <q-banner
               v-if="src.kind === 'ninjaone'"
               dense
@@ -575,6 +590,7 @@ import {
 import ConfirmYesDialog from "@/components/agents/ConfirmYesDialog.vue";
 import {
   count,
+  FILE_SOURCE_TEXT,
   importFileError,
   importSummary,
   keptAgentText,
@@ -585,6 +601,7 @@ import {
   removalView,
   removalWaiting,
   saveErrors,
+  sendOpen,
   skippedByPart,
   withoutSiteText,
 } from "@/utils/importers";
@@ -704,8 +721,11 @@ const done = reactive({});
 const devices = reactive({});
 const selected = reactive({});
 const removeOld = reactive({});
+const planErrors = reactive({});
 // {src, file, key, error} while the upload dialog is open; the key lives only here
 const upload = ref(null);
+// source id -> {ids, tries} of the sends being polled; one loop per source
+const watching = new Map();
 const timers = new Set();
 let unmounted = false;
 
@@ -720,10 +740,18 @@ function after(ms, fn) {
 }
 
 async function load() {
-  loading.value = true;
+  // only the first load blanks the page; later ones keep the cards and an open form
+  loading.value = !ready.value;
   error.value = "";
   try {
-    sources.value = await fetchSources();
+    const old = new Map(sources.value.map((s) => [s.id, s]));
+    // in place, so a running read or send keeps updating the card it started on
+    sources.value = (await fetchSources()).map((s) =>
+      Object.assign(old.get(s.id) ?? s, s),
+    );
+    // deleted elsewhere, in another tab or by another admin
+    const kept = new Set(sources.value.map((s) => s.id));
+    for (const id of old.keys()) if (!kept.has(id)) forget(id);
     ready.value = true;
     for (const src of sources.value) {
       // off unless chosen for this send: the removal cannot be undone
@@ -738,6 +766,21 @@ async function load() {
         : "The import sources could not be loaded.";
   }
   loading.value = false;
+}
+
+// drops what the page keeps for a source that is gone
+function forget(id) {
+  for (const m of [
+    plans,
+    parts,
+    done,
+    devices,
+    selected,
+    removeOld,
+    planErrors,
+  ])
+    delete m[id];
+  watching.delete(id);
 }
 
 function edit(src) {
@@ -815,8 +858,7 @@ function remove(src) {
     busy[src.id] = "delete";
     try {
       await deleteSource(src.id);
-      delete plans[src.id];
-      delete devices[src.id];
+      forget(src.id);
       await load();
     } catch {
       // shown by the axios boot
@@ -826,8 +868,9 @@ function remove(src) {
 }
 
 async function loadPlan(src) {
+  delete planErrors[src.id];
   try {
-    plans[src.id] = await fetchPlan(src.id);
+    plans[src.id] = await fetchPlan(src.id, SILENT_REQUEST_CONFIG);
     parts[src.id] ??= partsOffered(src.parts)
       .filter(
         (p) =>
@@ -836,8 +879,15 @@ async function loadPlan(src) {
             plans[src.id][p.key]?.to_complete_count),
       )
       .map((p) => p.part);
-  } catch {
-    // the error toast comes from the axios boot
+  } catch (e) {
+    const status = e?.response?.status;
+    const text = saveErrors(e?.response?.data, []).message;
+    // read by an older version: the server says to read or upload again
+    if (status === 400) planErrors[src.id] = text;
+    // the toast the axios boot gives; offline and 401 it handles itself, a
+    // 403 on a read stays quiet there too
+    else if (status && status !== 401 && status !== 403)
+      notifyError(text || "The import plan could not be loaded.");
   }
 }
 
@@ -926,6 +976,8 @@ async function doImport(src) {
     done[src.id] = {
       text: importSummary(r, parts[src.id]),
       skipped: skippedByPart(r.skipped, r.skipped_total),
+      // client, site and default slots the run set; an older server sends none
+      filled: skippedByPart(r.filled, r.filled_total),
     };
     notifySuccess("Import finished");
     delete parts[src.id];
@@ -1058,23 +1110,38 @@ function doRemoveOld(src) {
   });
 }
 
+// a send while one is polled joins its loop
+function watchSend(src, ids) {
+  const w = watching.get(src.id);
+  if (w) {
+    ids.forEach((id) => w.ids.add(id));
+    w.tries = 0;
+    return;
+  }
+  watching.set(src.id, { ids, tries: 0 });
+  pollSend(src);
+}
+
 // the server clears the state of queued devices and the source's error;
 // poll until each device has a state again, or the send failed as a whole
-function watchSend(src, ids, tries = 0) {
+function pollSend(src) {
   after(4000, async () => {
-    const [now] = await Promise.all([
-      fetchSource(src.id).catch(() => null),
-      loadDevices(src),
-    ]);
-    if (now) Object.assign(src, now);
-    if (now?.last_error) {
-      notifyError(now.last_error);
-      return;
+    const w = watching.get(src.id);
+    if (!w) return;
+    let again = false;
+    try {
+      const [now] = await Promise.all([
+        fetchSource(src.id).catch(() => null),
+        loadDevices(src),
+      ]);
+      if (now) Object.assign(src, now);
+      if (now?.last_error) notifyError(now.last_error);
+      else again = sendOpen(devices[src.id] || [], w.ids) && w.tries++ < 90;
+    } finally {
+      // an entry without a loop would swallow every later send of the source
+      if (again) pollSend(src);
+      else watching.delete(src.id);
     }
-    const open = (devices[src.id] || []).some(
-      (d) => ids.has(d.id) && !d.agent_id && !d.migrate_state,
-    );
-    if (open && tries < 90) watchSend(src, ids, tries + 1);
   });
 }
 

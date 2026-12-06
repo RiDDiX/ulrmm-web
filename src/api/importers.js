@@ -56,15 +56,17 @@ export async function uploadSourceFile(id, file, key) {
 // {part: {total, new_count, new: [names], existing_count, skipped_count,
 // skipped: [{name, reason}]}}; devices also without_site and with_device_data,
 // roles unknown_permissions, users note, policies to_complete (names) and
-// to_complete_count
-export async function fetchPlan(id) {
-  const { data } = await axios.get(`${baseUrl}/${id}/plan/`);
+// to_complete_count; 400 with a plain message for a source read by an older
+// version
+export async function fetchPlan(id, config) {
+  const { data } = await axios.get(`${baseUrl}/${id}/plan/`, config);
   return data;
 }
 
 // {part: number created, sites, linked, completed: {policies: n},
-// skipped: {part: [{name, reason}]}, skipped_total: {part: n}}; skipped holds
-// at most 200 per part
+// skipped: {part: [{name, reason}]}, skipped_total: {part: n}, filled and
+// filled_total the same for the slots it set}; skipped and filled hold at most
+// 200 per part
 export async function runImport(id, parts) {
   const { data } = await axios.post(`${baseUrl}/${id}/import/`, { parts });
   return data;
