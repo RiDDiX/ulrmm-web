@@ -25,6 +25,26 @@ export interface PatchRow {
   severity?: string | null;
 }
 
+interface PatchOperation {
+  id: string;
+  kind: "scan" | "install";
+  state: "queued" | "running" | "requested" | "completed" | "failed";
+  expires_at: number;
+}
+
+export function isActivePatchOperation({ state }: PatchOperation) {
+  return state === "queued" || state === "running";
+}
+
+export function visiblePatchOperations(
+  agent: { patch_operations?: PatchOperation[] } | null,
+  now: number,
+) {
+  return (agent?.patch_operations || []).filter(
+    ({ state, expires_at }) => state !== "completed" && expires_at > now,
+  );
+}
+
 const STATE_LABELS: Record<PatchLifecycleState, string> = {
   needs_decision: "Needs decision",
   approved: "Approved - waiting to install",

@@ -24,6 +24,8 @@ export const useDashboardStore = defineStore("dashboard", () => {
     days_until_cert_expires: ref(180),
   };
   const agentCountReady = ref(false);
+  const alertsRevision = ref(0);
+  const invalidateAlerts = () => alertsRevision.value++;
 
   // set by the axios interceptor when the backend can't be reached, cleared
   // on the next successful response
@@ -53,5 +55,7 @@ export const useDashboardStore = defineStore("dashboard", () => {
     setOffline,
     wsStatus,
     agentCountReady,
+    alertsRevision,
+    invalidateAlerts,
   };
 });

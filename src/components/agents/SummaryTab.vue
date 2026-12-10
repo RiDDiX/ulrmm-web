@@ -446,6 +446,26 @@
     <SubTableTabs>
       <template #overview>
         <div class="device-overview q-pa-sm">
+          <div
+            v-if="patchOperations.length"
+            class="row q-gutter-xs q-mb-sm"
+            role="status"
+          >
+            <router-link
+              v-for="operation in patchOperations"
+              :key="operation.id"
+              class="rmm-pill"
+              :class="
+                operation.state === 'failed'
+                  ? 'rmm-pill--warning'
+                  : 'rmm-pill--neutral'
+              "
+              replace
+              :to="tabLink('patches')"
+            >
+              Patch {{ operation.kind }} {{ operation.state }}
+            </router-link>
+          </div>
           <div class="row q-col-gutter-sm q-mt-none">
             <div class="col-12 col-sm-6 col-md-4">
               <PerformanceCard
@@ -809,6 +829,7 @@
 
 <script>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { useTimestamp } from "@vueuse/core";
 import { colors, useQuasar, openURL } from "quasar";
 import { useStore } from "vuex";
 import { useRoute } from "vue-router";
@@ -834,6 +855,10 @@ import { normalizeAppUpdates, pendingRows } from "@/utils/appupdates";
 import { router } from "@/router";
 import { copyOutput, getCenteredWindowOptions } from "@/utils/helpers";
 import { notifySuccess } from "@/utils/notify";
+import {
+  isActivePatchOperation,
+  visiblePatchOperations,
+} from "@/utils/patchStatus";
 import {
   agentStatusMeta,
   applianceOf,
@@ -920,6 +945,10 @@ export default {
     const isPopout = computed(() => route.query.popout === "1");
 
     const summary = ref(null);
+    const clock = useTimestamp({ interval: 1000 });
+    const patchOperations = computed(() =>
+      visiblePatchOperations(summary.value, clock.value),
+    );
     const summaryError = ref(null);
     const customFieldsDefinitions = ref([]);
     const notes = ref([]);
@@ -1356,7 +1385,11 @@ export default {
       return [403, 404].includes(summaryErrorStatus.value);
     }
 
-    function scheduleSummary(delay = DASHBOARD_REFRESH_INTERVAL) {
+    function scheduleSummary(
+      delay = patchOperations.value.some(isActivePatchOperation)
+        ? 10_000
+        : DASHBOARD_REFRESH_INTERVAL,
+    ) {
       clearSummaryTimer();
       if (
         mounted &&
@@ -1643,6 +1676,7 @@ export default {
     return {
       deviceName,
       summary,
+      patchOperations,
       summaryError,
       summaryErrorStatus,
       customFields,

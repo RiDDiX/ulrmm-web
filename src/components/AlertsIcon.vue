@@ -82,11 +82,13 @@
 <script setup>
 import axios from "axios";
 import { useQuasar } from "quasar";
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useStore } from "vuex";
 import AlertsOverview from "@/components/modals/alerts/AlertsOverview.vue";
 import EmptyState from "@/components/ui/EmptyState.vue";
 import { useDashboardStore } from "@/stores/dashboard";
+import { updateAlert } from "@/api/alerts";
+import { SILENT_REQUEST_CONFIG } from "@/constants/constants";
 import { getTimeLapse } from "@/utils/format";
 import { notifySuccess } from "@/utils/notify";
 
@@ -97,11 +99,13 @@ const emit = defineEmits(["count"]);
 
 const $q = useQuasar();
 const store = useStore();
+const dashboard = useDashboardStore();
 
 const alertsCount = ref(0);
 const topAlerts = ref([]);
 const menuOpen = ref(false);
 let timer = null;
+let request = 0;
 
 const btnProps = { flat: true, round: true, dense: true, size: "sm" };
 
@@ -133,25 +137,33 @@ function severityLabel(severity) {
   return `${severity.charAt(0).toUpperCase()}${severity.slice(1)} severity`;
 }
 
-async function loadAlerts() {
-  const { data } = await axios.patch("alerts/", { top: 10 });
-  alertsCount.value = data.alerts_count;
-  topAlerts.value = data.alerts;
-  emit("count", alertsCount.value);
+async function loadAlerts(silent = false) {
+  const mine = ++request;
+  try {
+    const { data } = await axios.patch(
+      "alerts/",
+      { top: 10 },
+      silent ? SILENT_REQUEST_CONFIG : undefined,
+    );
+    if (mine !== request) return;
+    alertsCount.value = data.alerts_count;
+    topAlerts.value = data.alerts;
+    emit("count", alertsCount.value);
+  } catch (error) {
+    console.error(error);
+  }
 }
 
-function sendAction(alert, body, doneMessage) {
+async function sendAction(alert, body, doneMessage) {
   $q.loading.show();
-  axios
-    .put(`alerts/${alert.id}/`, { id: alert.id, ...body })
-    .then(() => {
-      loadAlerts();
-      $q.loading.hide();
-      notifySuccess(doneMessage);
-    })
-    .catch(() => {
-      $q.loading.hide();
-    });
+  try {
+    await updateAlert(alert.id, body);
+    notifySuccess(doneMessage);
+  } catch {
+    // The request interceptor reports the action failure.
+  } finally {
+    $q.loading.hide();
+  }
 }
 
 const ago = (alert) => getTimeLapse(alert.alert_time);
@@ -191,18 +203,26 @@ const rowActions = [
 ];
 
 function showOverview() {
-  $q.dialog({ component: AlertsOverview }).onDismiss(loadAlerts);
+  $q.dialog({ component: AlertsOverview });
 }
+
+watch(
+  () => dashboard.alertsRevision,
+  () => void loadAlerts(true),
+);
 
 onMounted(() => {
   loadAlerts();
   timer = setInterval(() => {
     // paused while the backend is unreachable; MainLayout keeps the
     // probe alive and clears the flag
-    if (useDashboardStore().isOffline) return;
-    loadAlerts();
+    if (dashboard.isOffline) return;
+    loadAlerts(true);
   }, 60000);
 });
 
-onBeforeUnmount(() => clearInterval(timer));
+onBeforeUnmount(() => {
+  request += 1;
+  clearInterval(timer);
+});
 </script>

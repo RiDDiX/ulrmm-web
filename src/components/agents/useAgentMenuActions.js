@@ -112,11 +112,17 @@ export function useAgentMenuActions(props, title) {
   const wakeUp = () =>
     quietly(async () => notifySuccess(await wakeUpWOL(agentId())));
 
+  async function runPatchOperation(request, id) {
+    try {
+      notifySuccess(await request(id));
+    } finally {
+      if (store.state.selectedRow === id)
+        store.commit("setRefreshSummaryTab", true);
+    }
+  }
+
   const scanPatches = () =>
-    quietly(async () => {
-      await runAgentUpdateScan(agentId());
-      notifySuccess(`Scan will be run shortly on ${title.value}`);
-    });
+    quietly(() => runPatchOperation(runAgentUpdateScan, agentId()));
 
   // lists what the effective policy would install before asking
   async function installPatches() {
@@ -156,9 +162,7 @@ export function useAgentMenuActions(props, title) {
       ok: plan.ok,
       html: true,
     }).onOk(() =>
-      quietly(async () =>
-        notifySuccess(await runAgentUpdateInstall(agent.agent_id)),
-      ),
+      quietly(() => runPatchOperation(runAgentUpdateInstall, agent.agent_id)),
     );
   }
 

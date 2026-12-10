@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 RiDDiX / Maximilian Hammerschmid
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-import axios from "axios";
+import { updateAlert, updateAlerts } from "@/api/alerts";
 import { notifySuccess } from "@/utils/notify";
 import ScriptOutput from "@/components/checks/ScriptOutput.vue";
 
@@ -38,10 +38,12 @@ export function useAlertActions($q, reload) {
     }).onOk(then);
   }
 
-  const update = (alert, change) =>
-    axios.put(`alerts/${alert.id}/`, { id: alert.id, ...change });
+  const update = (alert, change) => updateAlert(alert.id, change);
   const updateMany = (alerts, change) =>
-    axios.post("alerts/bulk/", { alerts: alerts.map((a) => a.id), ...change });
+    updateAlerts(
+      alerts.map((a) => a.id),
+      change,
+    );
 
   function showOutput(alert, failure) {
     const prefix = failure ? "action_" : "resolved_action_";

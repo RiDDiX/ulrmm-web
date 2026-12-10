@@ -190,11 +190,19 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch, type Component } from "vue";
+import {
+  computed,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch,
+  type Component,
+} from "vue";
 import { date, useQuasar } from "quasar";
 import { useStore } from "vuex";
 import { fetchWidget } from "@/api/dashboard";
 import { fetchClients } from "@/api/clients";
+import { useDashboardStore } from "@/stores/dashboard";
 import { SILENT_REQUEST_CONFIG } from "@/constants/constants";
 import {
   SIZES,
@@ -282,6 +290,7 @@ const emit = defineEmits<{
 
 const $q = useQuasar();
 const store = useStore();
+const dashboard = useDashboardStore();
 const formatDate = computed(() => store.getters.formatDate);
 
 const meta = computed(() => widgetMeta(props.widget.type));
@@ -407,7 +416,16 @@ watch(
   () => props.tick,
   () => load(true),
 );
+watch(
+  () => dashboard.alertsRevision,
+  () => {
+    if (props.widget.type === "alerts") void load(true);
+  },
+);
 onMounted(() => load());
+onBeforeUnmount(() => {
+  seq += 1;
+});
 </script>
 
 <style scoped>

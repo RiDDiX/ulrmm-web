@@ -91,13 +91,27 @@
             round
             icon="refresh"
             aria-label="Refresh updates"
-            @click="load"
+            :disable="busy"
+            @click="refresh"
           >
             <q-tooltip>Refresh updates</q-tooltip>
           </q-btn>
         </TabToolbar>
 
         <div class="patch-strip full-width row items-center text-caption">
+          <span
+            v-for="operation in operations"
+            :key="operation.id"
+            class="rmm-pill"
+            :class="
+              operation.state === 'failed'
+                ? 'rmm-pill--warning'
+                : 'rmm-pill--neutral'
+            "
+            role="status"
+          >
+            Patch {{ operation.kind }} {{ operation.state }}
+          </span>
           <template v-if="detail">
             <span
               >{{
@@ -195,7 +209,7 @@
                   color="primary"
                   icon="manage_search"
                   label="Run update scan"
-                  :disable="!online"
+                  :disable="!canScan"
                   @click="scan"
                 />
                 <q-tooltip v-if="!online">{{ offlineReason }}</q-tooltip>
@@ -389,11 +403,15 @@ const {
   policy,
   rowState,
   hasInstalling,
+  operations,
+  installActive,
+  canScan,
   online,
   offlineReason,
   managedBy,
   trackDialog,
   load,
+  refresh,
   decide,
   scan,
   install,
@@ -543,7 +561,11 @@ const liveActions = computed(() => {
         color: "primary",
         icon: "system_update_alt",
         class: "tab-toolbar__primary",
-        disable: !online.value || installing.size > 0,
+        disable:
+          !online.value ||
+          busy.value ||
+          installActive.value ||
+          installing.size > 0,
       },
       tip: hasInstalling.value
         ? "Install running on the device - this updates automatically."
@@ -556,7 +578,7 @@ const liveActions = computed(() => {
         label: "Run update scan",
         icon: "manage_search",
         flat: true,
-        disable: !online.value,
+        disable: !canScan.value,
       },
       tip: "Ask the agent to look for available updates now",
       run: scan,

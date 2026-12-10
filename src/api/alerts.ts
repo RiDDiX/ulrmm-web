@@ -3,9 +3,29 @@
 
 import axios, { type AxiosRequestConfig } from "axios";
 
+import { useDashboardStore } from "@/stores/dashboard";
 import type { AlertTemplate } from "@/types/alerts";
 
 type RequestConfig = AxiosRequestConfig & { silent?: boolean };
+
+export async function updateAlert(
+  id: number,
+  change: {
+    type: "snooze" | "unsnooze" | "resolve";
+    snooze_days?: number | string;
+  },
+) {
+  await axios.put(`alerts/${id}/`, { id, ...change });
+  useDashboardStore().invalidateAlerts();
+}
+
+export async function updateAlerts(
+  ids: number[],
+  change: { bulk_action: "snooze" | "resolve"; snooze_days?: number | string },
+) {
+  await axios.post("alerts/bulk/", { alerts: ids, ...change });
+  useDashboardStore().invalidateAlerts();
+}
 
 // a template with a server action needs the console step-up, 403 {"stepup": true}
 export async function saveAlertTemplate(

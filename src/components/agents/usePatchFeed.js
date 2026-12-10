@@ -10,6 +10,7 @@ import {
   ref,
   watch,
 } from "vue";
+import { useTimestamp } from "@vueuse/core";
 import { useStore } from "vuex";
 import { useDashboardStore } from "@/stores/dashboard";
 import {
@@ -25,7 +26,13 @@ import {
 } from "@/api/winupdates";
 import { applianceOf, relativeTime } from "@/utils/format";
 import { notifyError, notifySuccess } from "@/utils/notify";
-import { decisionLabel, getPatchState, willInstall } from "@/utils/patchStatus";
+import {
+  decisionLabel,
+  getPatchState,
+  isActivePatchOperation,
+  visiblePatchOperations,
+  willInstall,
+} from "@/utils/patchStatus";
 
 const menuOpen = () => document.querySelector(".q-menu") !== null;
 
@@ -54,6 +61,16 @@ export function usePatchFeed({ afterLoad, onAgentChange }) {
   let alive = false;
 
   const policy = computed(() => detail.value?.effective_patch_policy);
+  const clock = useTimestamp({ interval: 1000 });
+  const operations = computed(() =>
+    visiblePatchOperations(detail.value, clock.value),
+  );
+  const active = (kind) =>
+    operations.value.some(
+      (op) => op.kind === kind && isActivePatchOperation(op),
+    );
+  const scanActive = computed(() => active("scan"));
+  const installActive = computed(() => active("install"));
   const rowState = (row) =>
     getPatchState(row, installing.has(row.id), policy.value);
   const hasInstalling = computed(() =>
@@ -76,6 +93,9 @@ export function usePatchFeed({ afterLoad, onAgentChange }) {
   const managedBy = computed(
     () => applianceOf(detail.value?.wmi_detail)?.name ?? "",
   );
+  const canScan = computed(
+    () => online.value && !managedBy.value && !failure.value && !busy.value,
+  );
   const failureText = computed(() => {
     if (!failure.value) return "";
     return failure.value?.response?.status === 403
@@ -91,7 +111,9 @@ export function usePatchFeed({ afterLoad, onAgentChange }) {
   const blocked = () => busy.value || dialogOpen.value || menuOpen();
 
   function scheduleRefresh(
-    delay = hasInstalling.value ? 10_000 : DASHBOARD_REFRESH_INTERVAL,
+    delay = scanActive.value || installActive.value || hasInstalling.value
+      ? 10_000
+      : DASHBOARD_REFRESH_INTERVAL,
   ) {
     stopTimer();
     const wanted =
@@ -130,13 +152,14 @@ export function usePatchFeed({ afterLoad, onAgentChange }) {
       const config = silent ? SILENT_REQUEST_CONFIG : undefined;
       // the detail only feeds the header strip; when it fails the list
       // still shows
-      const [list, agent] = await Promise.all([
-        fetchAgentUpdates(id, {}, config),
-        fetchAgent(id, {}, config).catch((err) => {
-          console.error(err);
-          return null;
-        }),
-      ]);
+      const agent = await fetchAgent(id, {}, config).catch((err) => {
+        console.error(err);
+        return null;
+      });
+      if (!current()) return;
+      // Read the rows after the operation snapshot so a completed scan
+      // cannot leave this load showing rows from before its import.
+      const list = await fetchAgentUpdates(id, {}, config);
       if (!current()) return;
       if (silent && (dialogOpen.value || menuOpen())) return;
       rows.value = list;
@@ -164,7 +187,9 @@ export function usePatchFeed({ afterLoad, onAgentChange }) {
   }
 
   async function decide(ids, action) {
-    generation += 1;
+    const id = agentId.value;
+    const mine = ++generation;
+    const current = () => alive && mine === generation && id === agentId.value;
     stopTimer();
     busy.value = true;
     try {
@@ -178,6 +203,7 @@ export function usePatchFeed({ afterLoad, onAgentChange }) {
           )),
         );
       }
+      if (!current()) return;
       // rows change locally only when every request went through; after a
       // partial failure the list is reloaded to match the server
       const refused = outcomes.filter((o) => o.status === "rejected").length;
@@ -203,27 +229,47 @@ export function usePatchFeed({ afterLoad, onAgentChange }) {
     } catch (err) {
       console.error(err);
     } finally {
-      busy.value = false;
-      scheduleRefresh();
+      if (current()) {
+        busy.value = false;
+        scheduleRefresh();
+      }
     }
   }
 
-  async function scan() {
+  async function runOperation(request, marked = []) {
+    const id = agentId.value;
+    const mine = ++generation;
+    const current = () => alive && mine === generation && id === agentId.value;
     stopTimer();
     busy.value = true;
     try {
-      notifySuccess(await runAgentUpdateScan(agentId.value));
+      const message = await request(id);
+      if (current()) notifySuccess(message);
     } catch (err) {
       console.error(err);
+      if (current()) marked.forEach((row) => installing.delete(row));
+    } finally {
+      if (current()) {
+        busy.value = false;
+        vuex.commit("setRefreshSummaryTab", true);
+        scheduleRefresh(0);
+      }
     }
-    busy.value = false;
-    scheduleRefresh();
+  }
+
+  function scan() {
+    if (canScan.value) return runOperation(runAgentUpdateScan);
+  }
+
+  function refresh() {
+    if (detail.value?.plat === "linux" && canScan.value) return scan();
+    return load();
   }
 
   async function install() {
     // the button is off while offline; a stray call still must not mark
     // rows "installing" when nothing was sent to the device
-    if (!online.value) return;
+    if (!online.value || busy.value || installActive.value) return;
     const marked = rows.value
       .filter(
         (row) =>
@@ -231,17 +277,7 @@ export function usePatchFeed({ afterLoad, onAgentChange }) {
       )
       .map((row) => row.id);
     marked.forEach((id) => installing.add(id));
-    generation += 1;
-    stopTimer();
-    busy.value = true;
-    try {
-      notifySuccess(await runAgentUpdateInstall(agentId.value));
-    } catch (err) {
-      console.error(err);
-      marked.forEach((id) => installing.delete(id));
-    }
-    busy.value = false;
-    scheduleRefresh();
+    await runOperation(runAgentUpdateInstall, marked);
   }
 
   watch(agentId, (id) => {
@@ -251,6 +287,7 @@ export function usePatchFeed({ afterLoad, onAgentChange }) {
     detail.value = null;
     installing.clear();
     failure.value = null;
+    busy.value = false;
     loadedAt.value = null;
     onAgentChange();
     if (id) load();
@@ -296,11 +333,15 @@ export function usePatchFeed({ afterLoad, onAgentChange }) {
     policy,
     rowState,
     hasInstalling,
+    operations,
+    installActive,
+    canScan,
     online,
     offlineReason,
     managedBy,
     trackDialog,
     load,
+    refresh,
     decide,
     scan,
     install,
