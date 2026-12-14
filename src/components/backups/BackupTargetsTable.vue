@@ -7,7 +7,7 @@ import { useQuasar } from "quasar";
 import { useStore } from "vuex";
 import { fetchClients } from "@/api/clients";
 import { endpoint } from "@/api/http";
-import { serverErrors } from "@/components/vault/stepUp";
+import { serverErrors, stepUpCall } from "@/components/vault/stepUp";
 import { SILENT_REQUEST_CONFIG } from "@/constants/constants";
 import { fmtBytes, NO_VALUE } from "@/utils/format";
 import { notifyError, notifySuccess } from "@/utils/notify";
@@ -133,9 +133,11 @@ async function save() {
   saving.value = true;
   errors.value = [];
   try {
-    await (d.id
-      ? api.put(`/${d.id}/`, body, { silent: true })
-      : api.post("/", body, { silent: true }));
+    // creating a target or changing its quota asks for the two-factor code
+    const saved = await stepUpCall($q, (config) =>
+      d.id ? api.put(`/${d.id}/`, body, config) : api.post("/", body, config),
+    );
+    if (!saved) return;
     notifySuccess("Backup target saved");
     draft.value = null;
     await load();
@@ -154,7 +156,10 @@ function remove(t) {
     ok: { label: "Delete", color: "negative", noCaps: true },
   }).onOk(async () => {
     try {
-      await api.delete(`/${t.id}/`, { silent: true });
+      const done = await stepUpCall($q, (config) =>
+        api.delete(`/${t.id}/`, config),
+      );
+      if (done === null) return;
       notifySuccess("Backup target deleted");
       await load();
     } catch (e) {

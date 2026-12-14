@@ -1,5 +1,15 @@
 # Web interface changelog
 
+## 1.14.12.2026 (2026-12-14)
+
+- Backups: policies and device settings get **Hold lock** (days a verified point is locked against deletion and retention); a new policy starts with 7 days. A save that lets retention keep less asks for the two-factor code
+- Backups: the points of a device show the lock date, a pending deletion with its time, who asked for it and why, and **Cancel deletion**. The delete dialog says the point is deleted after the deletion delay and can be cancelled until then
+- Backups: a point with an abnormal change is marked, and **Acknowledge…** clears the mark after the two-factor code; an acknowledged point shows who acknowledged it and when
+- Backups: new **Integrity** tab with the block scrub: blocks checked within 30 days, never checked and damaged, bytes checked in the last 24 hours, the last completed cycle, the last run and the last file sweep, and a warning when the scrub cannot keep up
+- Backups: the run panel shows the dedup ratio, the average read and send rate, the workers and upload streams and the time per stage of a parallel upload
+- Backup targets: creating or deleting a target and changing its quota ask for the two-factor code
+- Global Settings, System Images: **Deletion delay** for verified points (1-720 hours), saved with the two-factor code. The text of **Start a new store** says that protected, locked and pending points are retired too
+
 ## 1.06.12.2026 (2026-12-06)
 
 - Import: the note on a source read from a file gives the right order (first remove the old agent, then install the ulrmm agent) and shows on the source at once, not only once devices were imported

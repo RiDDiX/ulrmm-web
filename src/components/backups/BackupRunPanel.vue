@@ -10,12 +10,16 @@ import { serverErrors } from "@/components/vault/stepUp";
 import { durationText, fmtBytes, NO_VALUE } from "@/utils/format";
 import { notifyError, notifySuccess } from "@/utils/notify";
 import {
+  dedupRatio,
   hookName,
   mergeLog,
+  msText,
   pollDecision,
   runActive,
   runProgress,
   runStatus,
+  runThroughput,
+  stageTimes,
   warningText,
 } from "./backups";
 
@@ -51,6 +55,10 @@ let timer = null,
 const counters = computed(() => detail.value.counters ?? {});
 const progress = computed(() => runProgress(counters.value));
 const permille = (v) => (v ? `${(v / 10).toFixed(1)} %` : NO_VALUE);
+// recomputed with each poll's answer; a running run counts up to now
+const throughput = computed(() => runThroughput(detail.value));
+const perSecond = (v) => (v === undefined ? NO_VALUE : `${fmtBytes(v)}/s`);
+const stages = computed(() => stageTimes(counters.value));
 
 // one request at a time; a cancel, a new run or a timer during a request
 // polls again right after it
@@ -199,6 +207,26 @@ function confirmCancel() {
       <span
         >Compression saved {{ permille(counters.compression_permille) }}</span
       >
+      <span>Dedup ratio {{ dedupRatio(counters) ?? NO_VALUE }}</span>
+      <span
+        >Average read {{ perSecond(throughput?.read) }} · sent
+        {{ perSecond(throughput?.sent) }}</span
+      >
+      <span v-if="counters.workers || counters.streams"
+        >Workers {{ counters.workers ?? 0 }} · upload streams
+        {{ counters.streams ?? 0 }}</span
+      >
+    </div>
+    <div v-if="stages.length" class="q-mt-xs" role="group" aria-label="Stages">
+      <div class="text-caption rmm-muted">
+        Time per stage, added up over all workers and streams. They work at the
+        same time, so the sum is longer than the run.
+      </div>
+      <div class="backup-run__counters">
+        <span v-for="stage in stages" :key="stage.key"
+          >{{ stage.label }} {{ msText(stage.ms) }}</span
+        >
+      </div>
     </div>
     <ul v-if="detail.warnings?.length" class="q-my-xs" aria-label="Warnings">
       <li v-for="(w, index) in detail.warnings" :key="index">

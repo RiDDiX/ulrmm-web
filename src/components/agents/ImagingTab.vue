@@ -32,10 +32,13 @@ import {
   deviceSaveBody,
   needsReload,
   pointLabel,
+  pointMarks,
+  refusalText,
   reloadState,
   restoreChoice,
   restoreChoices,
   runStatus,
+  stepUpText,
   syncLabel,
   syncState,
   valueText,
@@ -53,6 +56,7 @@ const info = ref(null),
   targetRows = ref([]),
   shownRun = ref(null),
   assignPolicies = ref(null),
+  holdNote = ref(null),
   busy = ref(false),
   message = ref("");
 const approval = ref(null),
@@ -104,6 +108,7 @@ const {
     resets.value = [];
     shownRun.value = null;
     assignPolicies.value = null;
+    holdNote.value = null;
     message.value = "";
     busy.value = false;
   },
@@ -212,7 +217,8 @@ function closeAssign() {
 const pickedRun = computed(() =>
   shownRun.value?.id === info.value?.active_run?.id ? null : shownRun.value,
 );
-async function action(run, success) {
+// image: the point a refusal (409 with a reason) is about
+async function action(run, success, image = null) {
   if (busy.value) return;
   const id = selectedAgent.value;
   const generation = ++actionGeneration;
@@ -226,21 +232,22 @@ async function action(run, success) {
     success(result);
     await load();
   } catch (err) {
-    if (selectedAgent.value === id && actionGeneration === generation)
-      message.value = fieldErrors(serverErrors(err)).join(" ");
+    if (selectedAgent.value !== id || actionGeneration !== generation) return;
+    const refusal = refusalText(err, image, formatDate.value);
+    message.value = refusal ?? fieldErrors(serverErrors(err)).join(" ");
+    // the point moved meanwhile: show its state now
+    if (refusal) load({ quiet: true });
   } finally {
     if (actionGeneration === generation) busy.value = false;
   }
 }
 function save() {
-  const { body, stepUp } = deviceSaveBody(payload.value, native.value?.volumes);
+  const body = deviceSaveBody(payload.value, native.value?.volumes);
   return action(
     (id, current) =>
-      stepUp
-        ? stepUpCall($q, (config) =>
-            current() ? api.put(`/${id}/`, body, config) : null,
-          )
-        : api.put(`/${id}/`, body),
+      stepUpCall($q, (config) =>
+        current() ? api.put(`/${id}/`, body, config) : null,
+      ),
     () => {
       // saved: the reload starts from the server's values again
       resets.value = [];
@@ -280,9 +287,11 @@ const protect = (image, value) =>
     },
     () =>
       notifySuccess(value ? "Point protected" : "Point no longer protected"),
+    image,
   );
 // a 409 means the change moved or was decided meanwhile: show it again;
-// confirming a change of hooks needs the step-up
+// confirming a change of hooks or one that lowers retention needs the
+// step-up, whose reason stays shown with this change
 function decideHold(choice) {
   const { id, proposed_hash } = info.value.hold;
   return action(
@@ -297,6 +306,8 @@ function decideHold(choice) {
               )
               .catch((e) => {
                 if (e?.response?.status === 409) load();
+                const text = stepUpText(e);
+                if (text) holdNote.value = { hash: proposed_hash, text };
                 throw e;
               })
           : null,
@@ -442,20 +453,78 @@ function cancelImage(image) {
       );
   });
 }
-function deleteImage(image) {
+// a verified point waits for the deletion delay and can be cancelled until
+// then (202); a failed one goes at once (204)
+async function deleteImage(image) {
+  const agent = selectedAgent.value;
+  const verified = image.status === "verified";
+  const hours = verified
+    ? await imaging
+        .get("/protection/", { silent: true })
+        .then((reply) => reply.delete_delay_hours)
+        .catch(() => null)
+    : null;
+  if (selectedAgent.value !== agent) return;
+  $q.dialog({
+    ...deletePointPrompt(image, formatDate, hours),
+    prompt: verified
+      ? {
+          model: "",
+          type: "text",
+          label: "Reason (optional)",
+          maxlength: 255,
+          outlined: true,
+        }
+      : undefined,
+    ok: { label: "Delete", color: "negative" },
+    cancel: true,
+  }).onOk((reason) => {
+    if (selectedAgent.value === agent)
+      action(
+        (id, current) =>
+          stepUpCall($q, (config) =>
+            current()
+              ? api.delete(`/${id}/images/${image.id}/`, {
+                  ...config,
+                  data: reason?.trim() ? { reason: reason.trim() } : undefined,
+                })
+              : null,
+          ),
+        (point) =>
+          point?.delete_after
+            ? notifyInfo(
+                `Deletion requested. The point is deleted at ${formatDate.value(point.delete_after)} unless the deletion is cancelled.`,
+              )
+            : notifySuccess("System image deleted"),
+        image,
+      );
+  });
+}
+const cancelDelete = (image) =>
+  action(
+    (id) => api.post(`/${id}/images/${image.id}/cancel-delete/`, {}),
+    () => notifySuccess("Deletion cancelled"),
+    image,
+  );
+function acknowledge(image) {
   const agent = selectedAgent.value;
   $q.dialog({
-    ...deletePointPrompt(image, formatDate),
-    ok: { label: "Delete", color: "negative" },
+    title: "Acknowledge the abnormal change?",
+    message:
+      "Check the point first: a sudden jump in changed data can mean that files were encrypted. Retention of this device then deletes points again.",
+    ok: { label: "Acknowledge", color: "primary" },
     cancel: true,
   }).onOk(() => {
     if (selectedAgent.value === agent)
       action(
         (id, current) =>
           stepUpCall($q, (config) =>
-            current() ? api.delete(`/${id}/images/${image.id}/`, config) : null,
+            current()
+              ? api.post(`/${id}/images/${image.id}/acknowledge/`, {}, config)
+              : null,
           ),
-        () => notifySuccess("System image deleted"),
+        () => notifySuccess("Abnormal change acknowledged"),
+        image,
       );
   });
 }
@@ -522,6 +591,9 @@ function deleteImage(image) {
         {{ HOLD_CAUSE[info.hold.cause] ?? info.hold.cause }} (by
         {{ info.hold.author || "an unknown user" }},
         {{ formatDate(info.hold.created_at) }}).
+        <div v-if="holdNote?.hash === info.hold.proposed_hash">
+          {{ holdNote.text }}
+        </div>
         <q-markup-table
           flat
           dense
@@ -811,6 +883,30 @@ function deleteImage(image) {
               caption
               >{{ fileCheckText(row.native.file_check) }}</q-item-label
             >
+            <q-item-label v-if="pointMarks(row).locked" caption>
+              <q-icon name="lock" size="14px" aria-hidden="true" />
+              Locked until {{ formatDate(row.locked_until) }}: it cannot be
+              deleted and retention keeps it.
+            </q-item-label>
+            <q-item-label v-if="row.delete_after" caption>
+              <span class="rmm-pill rmm-pill--warning">Deletion pending</span>
+              Deleted at {{ formatDate(row.delete_after) }} unless the deletion
+              is cancelled · requested by
+              {{ row.delete_requested_by || "an unknown user"
+              }}<template v-if="row.delete_reason">
+                · {{ row.delete_reason }}</template
+              >
+            </q-item-label>
+            <q-item-label v-if="pointMarks(row).suspicious" caption>
+              <span class="rmm-pill rmm-pill--negative">Abnormal change</span>
+              This point holds far more changed data than usual. Retention of
+              this device and target deletes no point until it is acknowledged.
+            </q-item-label>
+            <q-item-label v-else-if="row.acknowledged_at" caption>
+              Abnormal change acknowledged by
+              {{ row.acknowledged_by || "an unknown user" }},
+              {{ formatDate(row.acknowledged_at) }}
+            </q-item-label>
             <q-expansion-item
               v-if="row.native?.layout_summary"
               dense
@@ -865,7 +961,25 @@ function deleteImage(image) {
               @click="cancelImage(row)"
             />
             <q-btn
-              v-if="
+              v-if="info.can_manage && pointMarks(row).suspicious"
+              label="Acknowledge…"
+              dense
+              flat
+              no-caps
+              :disable="busy || !!error"
+              @click="acknowledge(row)"
+            />
+            <q-btn
+              v-if="info.can_manage && row.delete_after"
+              label="Cancel deletion"
+              dense
+              flat
+              no-caps
+              :disable="busy || !!error"
+              @click="cancelDelete(row)"
+            />
+            <q-btn
+              v-else-if="
                 info.can_manage && ['verified', 'failed'].includes(row.status)
               "
               label="Delete…"

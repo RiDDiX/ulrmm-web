@@ -17,7 +17,13 @@ import { endpoint } from "@/api/http";
 import { serverErrors, stepUpCall } from "@/components/vault/stepUp";
 import { fmtBytes, NO_VALUE } from "@/utils/format";
 import { notifyError, notifySuccess } from "@/utils/notify";
-import { ALERT_KINDS, originLabel, runStatus, syncState } from "./backups";
+import {
+  ALERT_KINDS,
+  originLabel,
+  runStatus,
+  stepUpText,
+  syncState,
+} from "./backups";
 
 const STATES = [
   { value: "stale", label: "Stale" },
@@ -144,14 +150,22 @@ async function send() {
   const { row, action } = decision.value;
   busy.value = row.agent_id;
   try {
-    // confirming a change of hooks needs the step-up; a cancelled prompt
-    // leaves the hold pending
+    // confirming a change of hooks or one that lowers retention needs the
+    // step-up, whose reason the dialog shows; a cancelled prompt leaves the
+    // hold pending
     const done = await stepUpCall($q, (config) =>
-      api.post(
-        `/holds/${row.hold.id}/confirm/`,
-        { action, proposed_hash: row.hold.proposed_hash },
-        config,
-      ),
+      api
+        .post(
+          `/holds/${row.hold.id}/confirm/`,
+          { action, proposed_hash: row.hold.proposed_hash },
+          config,
+        )
+        .catch((e) => {
+          const note = stepUpText(e);
+          if (note && decision.value?.row === row)
+            decision.value = { ...decision.value, note };
+          throw e;
+        }),
     );
     if (done === null) return;
     notifySuccess(
@@ -393,6 +407,7 @@ onMounted(reload);
         >
         lists every setting this change moves.
       </p>
+      <p v-if="decision.note" role="status">{{ decision.note }}</p>
       <q-card-actions align="right">
         <q-btn
           flat

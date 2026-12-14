@@ -10,7 +10,7 @@ import {
   sameVolumes,
   volumesPayload,
 } from "@/components/agents/imagingVolumes";
-import { fmtBytes, NO_VALUE } from "@/utils/format";
+import { durationText, fmtBytes, NO_VALUE } from "@/utils/format";
 
 const FIELD_LABELS = {
   target: "Backup target",
@@ -27,6 +27,7 @@ const FIELD_LABELS = {
   stop_at_window_end: "Stop at window end",
   timezone: "Time zone",
   keep_last: "Keep last",
+  hold_days: "Hold lock",
   gfs: "Retention tiers",
   quota_bytes: "Device quota",
   volumes: "Extra volumes",
@@ -82,7 +83,10 @@ export const GROUPS = [
       "stop_at_window_end",
     ],
   },
-  { label: "Retention and quota", keys: ["keep_last", "gfs", "quota_bytes"] },
+  {
+    label: "Retention and quota",
+    keys: ["keep_last", "hold_days", "gfs", "quota_bytes"],
+  },
   { label: "Hooks", keys: ["hooks"] },
   {
     label: "While a backup runs",
@@ -117,6 +121,7 @@ export const DEFAULTS = {
   stop_at_window_end: false,
   timezone: "",
   keep_last: 0,
+  hold_days: 7,
   gfs: { hourly: 0, daily: 0, weekly: 0, monthly: 0, yearly: 0 },
   quota_bytes: 0,
   volumes: [],
@@ -141,6 +146,7 @@ export const NUMBERS = {
   min_spacing_minutes: [0, 10080, "min"],
   catch_up_delay_minutes: [0, 1440, "min"],
   keep_last: [0, 365, "points"],
+  hold_days: [0, 3650, "days"],
   pause_max_minutes: [0, 240, "min"],
   rpo_hours: [0, 8760, "h"],
   alert_failures: [1, 100, "runs"],
@@ -188,6 +194,8 @@ export const HINTS = {
   min_spacing_minutes: "Least time between two points of this device",
   catch_up_delay_minutes: "Wait after the device is back before a missed run",
   keep_last: "Newest verified points to keep, 0 = rely on the tiers",
+  hold_days:
+    "Days a verified point is locked against deletion and retention, 0 = no lock; set once, later changes never shorten it",
   pause_max_minutes:
     "How long a run may pause for network or battery, 0 = no pause",
   rpo_hours: "Alert when no point is newer, 0 = derived from the schedule",
@@ -374,15 +382,13 @@ export function devicePayload(form, fields = {}, resets = []) {
 }
 
 // the device save body: volume selectors as the server takes them, hooks
-// with kept environment values; hook changes need the step-up
+// with kept environment values; the server asks for the step-up where a
+// change needs it (hooks, retention that keeps less)
 export function deviceSaveBody({ set, reset }, volumes) {
   const out = { ...set };
   if ("volumes" in out) out.volumes = volumesPayload(volumes, out.volumes);
   if ("hooks" in out) out.hooks = hooksForSave(out.hooks);
-  return {
-    body: { set: out, reset },
-    stepUp: "hooks" in out || reset.includes("hooks"),
-  };
+  return { set: out, reset };
 }
 
 // answers never carry an environment value: {name, value: "", has_value};
@@ -695,6 +701,49 @@ export const runStatus = (status) =>
   RUN_STATUS[status] ?? { label: status || NO_VALUE, cls: "rmm-pill--neutral" };
 export const runActive = (run) => ["running", "paused"].includes(run?.status);
 
+// average bytes per second read and sent since the run started, null
+// before the start; a pause counts as run time
+export function runThroughput(run, now = Date.now()) {
+  const start = Date.parse(run?.started_at ?? "");
+  const end = run?.ended_at ? Date.parse(run.ended_at) : now;
+  const seconds = (end - start) / 1000;
+  if (!(seconds > 0)) return null;
+  const { bytes_read: read = 0, bytes_sent: sent = 0 } = run.counters ?? {};
+  return { read: read / seconds, sent: sent / seconds };
+}
+
+// blocks read per block sent, "4.2:1"; null while nothing was sent
+export function dedupRatio({ blocks_read: read, blocks_new: sent } = {}) {
+  return read > 0 && sent > 0 ? `${(read / sent).toFixed(1)}:1` : null;
+}
+
+const STAGES = [
+  ["ms_read", "Read"],
+  ["ms_pack", "Hash and compress"],
+  ["ms_lookup", "Server lookup"],
+  ["ms_upload", "Upload"],
+  ["ms_wait", "Reader waiting for uploads"],
+  ["ms_throttle", "Bandwidth limit"],
+];
+// the stage times a parallel run reports; serial runs and older agents send
+// none, the list is empty then
+export const stageTimes = (counters = {}) =>
+  STAGES.filter(([key]) => typeof counters[key] === "number").map(
+    ([key, label]) => ({ key, label, ms: counters[key] }),
+  );
+
+// "850 ms", "12.4 s", from a minute on as durationText
+export function msText(ms) {
+  if (ms < 1000) return `${ms} ms`;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)} s`;
+  return durationText(ms / 1000);
+}
+
+// share of the blocks of kept points read back within 30 days, null without
+// blocks
+export const scrubCoverage = ({ blocks_total: total, checked_30d: checked }) =>
+  total > 0 ? Math.min(checked / total, 1) : null;
+
 // share of the expected bytes read, null while the total is unknown
 export function runProgress(counters = {}) {
   const { bytes_read: read = 0, expected_bytes: total } = counters;
@@ -757,6 +806,7 @@ export const ALERT_KINDS = {
   smart_warning: "SMART warning",
   target_unreachable: "Target unreachable",
   hook_suspended: "Hook suspended",
+  suspicious: "Abnormal change",
 };
 
 // the per-device review of an assigned policy: an error or a device that
@@ -818,7 +868,10 @@ export function policyDraft(policy, { agentId = "", config = {} } = {}) {
     group: policy?.group ?? null,
     tag: policy?.tag ?? null,
     priority: policy?.priority ?? 0,
-    config: policy ? copy(policy.config) : fromDevice(config),
+    // a new policy sets the hold lock: upgraded installations inherit 0
+    config: policy
+      ? copy(policy.config)
+      : { hold_days: DEFAULTS.hold_days, ...fromDevice(config) },
     enforced: [...(policy?.enforced ?? [])],
     agents: [
       ...new Set([...(policy?.agents ?? []), ...(agentId ? [agentId] : [])]),
@@ -930,11 +983,84 @@ export const enforcedText = (scope) =>
 // the time a point stands for, the same the retention preview shows as at
 export const pointTime = (image) => image.snapshot_at || image.created_at;
 
-// formatDate is the tab's computed formatter, a ref in script code
-export const deletePointPrompt = (image, formatDate) => ({
-  title: "Delete system image?",
-  message: `${formatDate.value(pointTime(image))} · ${image.status} · ${image.id}`,
+// formatDate is the tab's computed formatter, a ref in script code; a
+// verified point waits delayHours (null: unknown) before it goes
+export function deletePointPrompt(image, formatDate, delayHours = null) {
+  const message = `${formatDate.value(pointTime(image))} · ${image.status} · ${image.id}`;
+  if (image.status !== "verified")
+    return { title: "Delete system image?", message };
+  const delay = delayHours
+    ? `${delayHours} ${delayHours === 1 ? "hour" : "hours"}`
+    : "the deletion delay";
+  return {
+    title: "Delete system image?",
+    message: `${message}. The point is deleted after ${delay}. Until then it stays restorable and the deletion can be cancelled.`,
+  };
+}
+
+// a hold lock still running, an abnormal change nobody acknowledged yet
+export const pointMarks = (image, now = Date.now()) => ({
+  locked: !!image.locked_until && Date.parse(image.locked_until) > now,
+  suspicious: !!image.suspicious_at && !image.acknowledged_at,
 });
+
+const REFUSALS = {
+  PROTECTED:
+    "This point is protected. Turn off Protected first, then delete it.",
+  PENDING: "This point is already waiting for its deletion.",
+  NOT_PENDING: "This point no longer waits for its deletion.",
+  NOT_SUSPICIOUS: "This point has no open abnormal change any more.",
+};
+
+// a refusal reason as a sentence; a lock names the time of the row, the
+// server's text stands in for a row without it and for unknown reasons
+export function pointRefusal(reason, image, formatDate, detail = "") {
+  if (reason === "LOCKED" && image?.locked_until)
+    return `This point is locked until ${formatDate(image.locked_until)} and cannot be deleted before.`;
+  return REFUSALS[reason] ?? (detail || reason);
+}
+
+// the text of a 409 that names its reason, else null
+export function refusalText(e, image, formatDate) {
+  const data = e?.response?.status === 409 ? e.response.data : null;
+  return typeof data?.reason === "string" && data.reason
+    ? pointRefusal(data.reason, image, formatDate, data.detail)
+    : null;
+}
+
+// the server's text of a step-up answer (403 {"stepup": true}), else ""
+export const stepUpText = (e) =>
+  e?.response?.status === 403 &&
+  e.response.data?.stepup &&
+  typeof e.response.data.detail === "string"
+    ? e.response.data.detail
+    : "";
+
+const KEPT_BY = {
+  newest: "Newest point",
+  protected: "Protected",
+  restore: "Restore running",
+  locked: "Hold lock",
+  pending_delete: "Deletion pending",
+  suspicious: "Abnormal change not acknowledged",
+  keep_last: "Keep last",
+  all: "No rule set, all kept",
+};
+const TIERS = {
+  hourly: "Hourly",
+  daily: "Daily",
+  weekly: "Weekly",
+  monthly: "Monthly",
+  yearly: "Yearly",
+};
+
+// a retention rule of the preview; a tier rule names its period, "hourly
+// 2026-12-14 03" reads "Hourly 2026-12-14 03"; unknown rules stay as sent
+export function keptByLabel(rule) {
+  const space = rule.indexOf(" ");
+  const tier = space > 0 ? TIERS[rule.slice(0, space)] : undefined;
+  return tier ? `${tier}${rule.slice(space)}` : (KEPT_BY[rule] ?? rule);
+}
 
 // a dialog that v-if unmounts cannot hand the focus back; call this when it
 // opens and the returned function when it closes

@@ -7,8 +7,8 @@
       <div>
         <h1>Backups</h1>
         <p>
-          Backup state of every device, held settings changes and the backup
-          policies of each level.
+          Backup state of every device, held settings changes, the backup
+          policies of each level and the integrity of the stored blocks.
         </p>
       </div>
       <q-tabs
@@ -21,6 +21,7 @@
       >
         <q-tab name="fleet" icon="backup" label="Devices" />
         <q-tab name="policies" icon="tune" label="Policies" />
+        <q-tab name="integrity" icon="fact_check" label="Integrity" />
       </q-tabs>
     </header>
     <q-tab-panels v-model="tab" animated keep-alive class="backups-panels">
@@ -30,6 +31,9 @@
       <q-tab-panel name="policies" class="q-pa-none">
         <BackupPolicies :internal="internal" />
       </q-tab-panel>
+      <q-tab-panel name="integrity" class="q-pa-none">
+        <BackupIntegrity />
+      </q-tab-panel>
     </q-tab-panels>
   </q-page>
 </template>
@@ -37,6 +41,7 @@
 <script setup>
 import { ref } from "vue";
 import BackupFleet from "@/components/backups/BackupFleet.vue";
+import BackupIntegrity from "@/components/backups/BackupIntegrity.vue";
 import BackupPolicies from "@/components/backups/BackupPolicies.vue";
 
 const tab = ref("fleet");

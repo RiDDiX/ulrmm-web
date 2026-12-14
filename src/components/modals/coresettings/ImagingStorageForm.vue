@@ -160,12 +160,14 @@
                 ? "The 1 stored point becomes"
                 : `All ${shown.points} stored points become`
           }}
-          unusable; this cannot be undone.
+          unusable; this cannot be undone. Every stored point is retired, also
+          protected and locked points and points that wait for their deletion.
+          Their data stays on the old disk, but the server no longer uses it.
           <div>
             <q-checkbox
               v-model="startNew"
               dense
-              label="Start a new store and retire the stored points"
+              label="Start a new store and retire every stored point, protected and locked ones too"
             />
           </div>
         </q-banner>
@@ -198,6 +200,7 @@
         </q-input>
       </q-card-section>
     </template>
+    <BackupDeleteDelay />
     <BackupTargetsTable />
   </div>
 </template>
@@ -211,6 +214,7 @@ import { fmtBytes } from "@/utils/format";
 import { copyOutput } from "@/utils/helpers";
 import { notifyError, notifySuccess } from "@/utils/notify";
 import SettingsPanelHeader from "@/components/modals/coresettings/SettingsPanelHeader.vue";
+import BackupDeleteDelay from "@/components/backups/BackupDeleteDelay.vue";
 import BackupTargetsTable from "@/components/backups/BackupTargetsTable.vue";
 
 interface StorageCheck {

@@ -25,6 +25,19 @@ import {
   pointTime,
   scopeText,
   deviceSaveBody,
+  dedupRatio,
+  msText,
+  pointMarks,
+  pointRefusal,
+  refusalText,
+  stepUpText,
+  keptByLabel,
+  runThroughput,
+  scrubCoverage,
+  stageTimes,
+  ALERT_KINDS,
+  HINTS,
+  NUMBERS,
   reloadState,
   envText,
   moreDevicesText,
@@ -697,7 +710,7 @@ describe("device reload and save", () => {
       resets: [],
     });
   });
-  it("the device save sends masked hooks with kept values and asks for step-up", () => {
+  it("the device save sends masked hooks with kept values", () => {
     const hooks = [
       {
         key: "k1",
@@ -707,20 +720,13 @@ describe("device reload and save", () => {
       },
     ];
     expect(deviceSaveBody({ set: { hooks }, reset: [] }, [])).toEqual({
-      body: {
-        set: {
-          hooks: [{ key: "k1", script_id: 12, env_vars: [{ name: "PGPASS" }] }],
-        },
-        reset: [],
+      set: {
+        hooks: [{ key: "k1", script_id: 12, env_vars: [{ name: "PGPASS" }] }],
       },
-      stepUp: true,
+      reset: [],
     });
     const plain = deviceSaveBody({ set: { keep_last: 2 }, reset: ["gfs"] }, []);
-    expect(plain).toEqual({
-      body: { set: { keep_last: 2 }, reset: ["gfs"] },
-      stepUp: false,
-    });
-    expect(deviceSaveBody({ set: {}, reset: ["hooks"] }, []).stepUp).toBe(true);
+    expect(plain).toEqual({ set: { keep_last: 2 }, reset: ["gfs"] });
   });
 });
 
@@ -729,12 +735,12 @@ describe("browser test fixes", () => {
     const formatDate = computed(() => (iso) => `at ${iso}`);
     expect(
       deletePointPrompt(
-        { id: "e875", status: "verified", created_at: "c", snapshot_at: "s" },
+        { id: "e875", status: "failed", created_at: "c", snapshot_at: "s" },
         formatDate,
       ),
     ).toEqual({
       title: "Delete system image?",
-      message: "at s · verified · e875",
+      message: "at s · failed · e875",
     });
   });
   it("B5: scope and script names from the answer, else kind and id", () => {
@@ -840,7 +846,7 @@ describe("policy review and hook edits", () => {
     expect(
       policyDraft(null, { agentId: "c", config: { hooks, keep_last: 2 } })
         .config,
-    ).toEqual({ keep_last: 2 });
+    ).toEqual({ hold_days: 7, keep_last: 2 });
     expect(
       policyDraft(null, {
         agentId: "c",
@@ -1109,5 +1115,224 @@ describe("Windows VSS points", () => {
     expect(fieldShown("exclude_paging_files", false)).toBe(false);
     expect(fieldShown("vss_writer_failure", false)).toBe(false);
     expect(fieldShown("keep_awake", false)).toBe(true);
+  });
+});
+
+describe("point protection", () => {
+  const formatDate = computed(() => (iso) => `at ${iso}`);
+  const verified = {
+    id: "e875",
+    status: "verified",
+    created_at: "c",
+    snapshot_at: "s",
+  };
+  it("the delete prompt of a verified point names the delay", () => {
+    expect(deletePointPrompt(verified, formatDate, 24).message).toBe(
+      "at s · verified · e875. The point is deleted after 24 hours. Until then it stays restorable and the deletion can be cancelled.",
+    );
+    expect(deletePointPrompt(verified, formatDate, 1).message).toMatch(
+      "deleted after 1 hour.",
+    );
+    expect(deletePointPrompt(verified, formatDate, null).message).toMatch(
+      "deleted after the deletion delay.",
+    );
+  });
+  it("marks a running lock and an open abnormal change", () => {
+    const now = Date.parse("2026-12-14T12:00:00Z");
+    expect(pointMarks({}, now)).toEqual({ locked: false, suspicious: false });
+    expect(
+      pointMarks(
+        {
+          locked_until: "2026-12-20T00:00:00Z",
+          delete_after: "2026-12-15T12:00:00Z",
+          suspicious_at: "2026-12-14T10:00:00Z",
+          acknowledged_at: null,
+        },
+        now,
+      ),
+    ).toEqual({ locked: true, suspicious: true });
+    expect(
+      pointMarks(
+        {
+          locked_until: "2026-12-01T00:00:00Z",
+          suspicious_at: "2026-12-14T10:00:00Z",
+          acknowledged_at: "2026-12-14T11:00:00Z",
+        },
+        now,
+      ),
+    ).toMatchObject({ locked: false, suspicious: false });
+  });
+  it("a 409 with a reason reads as a sentence, other errors do not", () => {
+    const refused = (reason, detail = "server text") => ({
+      response: { status: 409, data: { detail, reason } },
+    });
+    expect(refusalText(refused("PROTECTED"), verified, at)).toBe(
+      "This point is protected. Turn off Protected first, then delete it.",
+    );
+    expect(refusalText(refused("PENDING"), verified, at)).toBe(
+      "This point is already waiting for its deletion.",
+    );
+    expect(
+      refusalText(
+        refused("LOCKED"),
+        { ...verified, locked_until: "2026-12-20" },
+        at,
+      ),
+    ).toBe(
+      "This point is locked until at 2026-12-20 and cannot be deleted before.",
+    );
+    // a row loaded before the lock: the server names the time
+    expect(
+      refusalText(refused("LOCKED", "Locked until X UTC."), verified, at),
+    ).toBe("Locked until X UTC.");
+    expect(refusalText(refused("NEW_CODE", "Newer text."), null, at)).toBe(
+      "Newer text.",
+    );
+    expect(
+      refusalText(
+        { response: { status: 409, data: { detail: "x" } } },
+        null,
+        at,
+      ),
+    ).toBeNull();
+    expect(
+      refusalText(
+        {
+          response: {
+            status: 400,
+            data: { reason: ["Enter at most 255 characters."] },
+          },
+        },
+        null,
+        at,
+      ),
+    ).toBeNull();
+    expect(refusalText(new Error("offline"), null, at)).toBeNull();
+    // the reason alone, as refusalText reads it
+    expect(pointRefusal("PROTECTED", verified, at)).toMatch(
+      "Turn off Protected",
+    );
+    expect(pointRefusal("LOCKED", { locked_until: "d" }, at)).toBe(
+      "This point is locked until at d and cannot be deleted before.",
+    );
+  });
+  it("keeps the server's step-up text, nothing for other errors", () => {
+    const text =
+      "Confirm with a two-factor code first. Lower retention removes backup points sooner.";
+    expect(
+      stepUpText({
+        response: { status: 403, data: { detail: text, stepup: true } },
+      }),
+    ).toBe(text);
+    expect(
+      stepUpText({ response: { status: 403, data: { detail: "No." } } }),
+    ).toBe("");
+    expect(
+      stepUpText({
+        response: { status: 409, data: { detail: "x", stepup: true } },
+      }),
+    ).toBe("");
+    expect(
+      stepUpText({ response: { status: 403, data: { stepup: true } } }),
+    ).toBe("");
+    expect(stepUpText(new Error("offline"))).toBe("");
+  });
+  it("names every rule of the retention preview", () => {
+    expect(
+      [
+        "newest",
+        "protected",
+        "restore",
+        "locked",
+        "pending_delete",
+        "suspicious",
+        "keep_last",
+        "all",
+      ].map(keptByLabel),
+    ).toEqual([
+      "Newest point",
+      "Protected",
+      "Restore running",
+      "Hold lock",
+      "Deletion pending",
+      "Abnormal change not acknowledged",
+      "Keep last",
+      "No rule set, all kept",
+    ]);
+    expect(keptByLabel("hourly 2026-12-14 03")).toBe("Hourly 2026-12-14 03");
+    expect(keptByLabel("daily 2026-12-14")).toBe("Daily 2026-12-14");
+    expect(keptByLabel("weekly 2026-W50")).toBe("Weekly 2026-W50");
+    expect(keptByLabel("yearly 2026")).toBe("Yearly 2026");
+    expect(keptByLabel("new_rule")).toBe("new_rule");
+  });
+  it("a new policy sets the hold lock, a stored one keeps its own", () => {
+    expect(policyDraft(null).config).toEqual({ hold_days: 7 });
+    expect(
+      policyDraft(null, { agentId: "c", config: { hold_days: 0 } }).config,
+    ).toEqual({ hold_days: 0 });
+    expect(policyDraft({ name: "P", config: {}, agents: [] }).config).toEqual(
+      {},
+    );
+    expect(DEFAULTS.hold_days).toBe(7);
+    expect(NUMBERS.hold_days).toEqual([0, 3650, "days"]);
+    expect(HINTS.hold_days).toBeTruthy();
+    expect(fieldLabel("hold_days")).toBe("Hold lock");
+    expect(
+      GROUPS.find((group) => group.label === "Retention and quota").keys,
+    ).toContain("hold_days");
+  });
+  it("names the abnormal change alert", () => {
+    expect(ALERT_KINDS.suspicious).toBe("Abnormal change");
+  });
+});
+
+describe("run figures", () => {
+  it("averages read and sent bytes over the run time", () => {
+    const run = {
+      started_at: "2026-12-14T12:00:00Z",
+      ended_at: "2026-12-14T12:01:40Z",
+      counters: { bytes_read: 1000, bytes_sent: 250 },
+    };
+    expect(runThroughput(run)).toEqual({ read: 10, sent: 2.5 });
+    const now = Date.parse("2026-12-14T12:00:10Z");
+    expect(runThroughput({ ...run, ended_at: null }, now)).toEqual({
+      read: 100,
+      sent: 25,
+    });
+    expect(runThroughput({ ...run, started_at: null }, now)).toBeNull();
+    expect(runThroughput({ ...run, ended_at: run.started_at })).toBeNull();
+    expect(
+      runThroughput({ started_at: run.started_at, counters: {} }, now),
+    ).toEqual({ read: 0, sent: 0 });
+  });
+  it("the dedup ratio needs blocks read and sent", () => {
+    expect(dedupRatio({ blocks_read: 42, blocks_new: 10 })).toBe("4.2:1");
+    expect(dedupRatio({ blocks_read: 5, blocks_new: 0 })).toBeNull();
+    expect(dedupRatio({})).toBeNull();
+    expect(dedupRatio()).toBeNull();
+  });
+  it("lists only the stage times the agent sent, in pipeline order", () => {
+    expect(stageTimes({ bytes_read: 1, rate: 2 })).toEqual([]);
+    expect(stageTimes()).toEqual([]);
+    expect(
+      stageTimes({ ms_upload: 30, ms_read: 0, ms_throttle: 5, streams: 4 }).map(
+        (stage) => [stage.key, stage.ms],
+      ),
+    ).toEqual([
+      ["ms_read", 0],
+      ["ms_upload", 30],
+      ["ms_throttle", 5],
+    ]);
+  });
+  it("milliseconds read in the unit that fits", () => {
+    expect(msText(0)).toBe("0 ms");
+    expect(msText(850)).toBe("850 ms");
+    expect(msText(12_400)).toBe("12.4 s");
+    expect(msText(3_720_000)).toBe("1h 2m");
+  });
+  it("the scrub coverage is a share of the kept blocks", () => {
+    expect(scrubCoverage({ blocks_total: 0, checked_30d: 0 })).toBeNull();
+    expect(scrubCoverage({ blocks_total: 200, checked_30d: 50 })).toBe(0.25);
+    expect(scrubCoverage({ blocks_total: 2, checked_30d: 3 })).toBe(1);
   });
 });

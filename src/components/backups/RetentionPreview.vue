@@ -7,6 +7,7 @@ import { useStore } from "vuex";
 import { endpoint } from "@/api/http";
 import { serverErrors } from "@/components/vault/stepUp";
 import { NO_VALUE } from "@/utils/format";
+import { keptByLabel } from "./backups";
 
 const props = defineProps({
   agentId: { type: String, required: true },
@@ -62,7 +63,7 @@ onMounted(async () => {
               </td>
               <td>{{ point.status }}</td>
               <td class="retention-kept">
-                {{ point.kept_by.join(", ") || NO_VALUE }}
+                {{ point.kept_by.map(keptByLabel).join(", ") || NO_VALUE }}
               </td>
               <td>
                 <span
