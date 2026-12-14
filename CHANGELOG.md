@@ -1,5 +1,9 @@
 # Web interface changelog
 
+## 2.14.12.2026 (2026-12-14)
+
+- No changes here; version kept in step with the other components
+
 ## 1.14.12.2026 (2026-12-14)
 
 - Backups: policies and device settings get **Hold lock** (days a verified point is locked against deletion and retention); a new policy starts with 7 days. A save that lets retention keep less asks for the two-factor code
