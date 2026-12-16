@@ -33,9 +33,11 @@ const FLAG_TESTS = new Map(
 );
 const STATUS_TERMS = new Set(["online", "offline", "expired", "overdue"]);
 
-// searched too, although no column shows them
+// Also search fields without a visible column, including compact layouts.
 const EXTRA_SEARCH_COLUMNS = [
-  ..."hostname version operating_system serial_number custom_fields".split(" "),
+  ..."hostname client_name site_name version operating_system".split(" "),
+  "serial_number",
+  "custom_fields",
   ..."cpu_model graphics make_model physical_disks".split(" "),
   ..."public_ip local_ips".split(" "),
   (row) => (row.tags || []).map((tag) => tag.name).join(" "),
@@ -126,14 +128,14 @@ export function pendingTooltip(count) {
 export function patchState(row) {
   if (row.has_patches_failed)
     return {
-      tone: "agent-status--negative",
+      tone: "rmm-pill--negative",
       icon: "sync_problem",
       text: "Failed",
       tip: `${PATCHES_FAILED_LABEL} — details in the Patches tab`,
     };
   if (row.has_patches_pending)
     return {
-      tone: "agent-status--link rmm-link",
+      tone: "rmm-pill--info rmm-link",
       icon: "schedule",
       text: "Pending",
       tip: `${PATCHES_PENDING_LABEL} — open the Patches tab`,
@@ -144,7 +146,7 @@ export function patchState(row) {
       },
     };
   return {
-    tone: "agent-status--positive",
+    tone: "rmm-pill--positive",
     icon: "check_circle",
     text: "Up to date",
     tip: "No approved update is waiting or failed",

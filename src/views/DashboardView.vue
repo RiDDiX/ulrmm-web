@@ -72,6 +72,7 @@ const COLUMNS = [
   sortable("plat", "OS", "plat"),
   sortable("mon-type", "Type", "monitoring_type"),
   sortable("patchespending", "Patches pending", "has_patches_pending"),
+  { name: "backup", label: "Backup", align: "left", field: () => "" },
   sortable("pendingactions", "Pending actions", "pending_actions_count"),
   sortable("needs_reboot", "Reboot", "needs_reboot"),
   sortable("last_seen", "Last Response", "last_seen"),

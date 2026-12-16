@@ -646,4 +646,34 @@ onBeforeUnmount(() => {
     flex-shrink: 1;
   }
 }
+
+@media (max-width: 520px) {
+  .app-toolbar {
+    gap: 4px;
+    padding-inline: 8px;
+  }
+
+  .header-brand {
+    display: none;
+  }
+
+  .page-context {
+    padding: 0;
+  }
+
+  .page-context__crumbs {
+    display: grid;
+    font-size: var(--rmm-fs-xs);
+    line-height: 1.3;
+  }
+
+  .page-context__crumbs li + li::before {
+    content: none;
+  }
+
+  .page-context__crumbs li > * {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
 </style>

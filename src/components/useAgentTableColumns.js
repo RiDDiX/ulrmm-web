@@ -18,9 +18,8 @@ const NARROW_OPTIONAL_COLUMNS = [
   "last_seen",
 ];
 
-// the whole set needs about 1380px of table (not window) width, measured
-// with the current column order and headers
-const FULL_SET_WIDTH = 1400;
+// Leave room for the backup status and the three sticky actions.
+const FULL_SET_WIDTH = 1600;
 // narrower than this, the Pending and Reboot headers show their icon;
 // tooltip and sr-only text keep the name
 const ICON_HEAD_WIDTH = 1080;
@@ -28,7 +27,7 @@ const ICON_HEAD_WIDTH = 1080;
 // Visible columns of the agent table. The default follows the width of
 // the table container, so an open rail or tree counts too; the user's own
 // choice is stored per layout (compact/full).
-export function useAgentTableColumns(props, width) {
+export function useAgentTableColumns(props, width, backupDenied) {
   // missing or [] (from older builds) means the default; nothing is
   // written until the user changes a column
   const chosen = useStorage("agentTable_columns", {}, undefined, {
@@ -42,7 +41,10 @@ export function useAgentTableColumns(props, width) {
     () => !width.value || width.value < ICON_HEAD_WIDTH,
   );
   const layout = () => (narrow.value ? "compact" : "full");
-  const offered = () => props.visibleColumns || [];
+  const offered = () =>
+    (props.visibleColumns || []).filter(
+      (name) => name !== "backup" || !backupDenied.value,
+    );
 
   // DashboardView names this column "Last Response", SummaryTab "Last
   // seen"; the table follows SummaryTab
@@ -54,7 +56,11 @@ export function useAgentTableColumns(props, width) {
 
   const fallback = computed(() => {
     const skip = narrow.value ? NARROW_OPTIONAL_COLUMNS : OPTIONAL_COLUMNS;
-    return offered().filter((name) => !skip.includes(name));
+    return offered().filter((name) => {
+      if (name === "tags" && width.value < 1140) return false;
+      if (name === "client_name" && width.value < 1000) return false;
+      return !skip.includes(name);
+    });
   });
 
   // the actions column is never a choice, it always comes last

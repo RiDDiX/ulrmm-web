@@ -72,8 +72,8 @@
           >
             <div class="agent-device">
               <q-icon
-                class="agent-category-icon"
-                size="20px"
+                class="agent-category-icon agent-os"
+                size="18px"
                 role="img"
                 :name="platformMeta(scope.row.plat).icon"
                 :aria-label="platformMeta(scope.row.plat).label"
@@ -82,7 +82,10 @@
                 <span class="agent-hostname" :title="deviceName(scope.row)">
                   {{ deviceName(scope.row) }}
                 </span>
-                <span class="agent-device__os rmm-muted">
+                <span
+                  class="agent-device__os rmm-muted"
+                  :title="osName(scope.row)"
+                >
                   <template v-if="deviceName(scope.row) !== scope.row.hostname">
                     <span class="rmm-mono">{{ scope.row.hostname }}</span> ·
                   </template>
@@ -94,8 +97,12 @@
 
           <q-td key="client_name" :props="scope">
             <div class="agent-scope">
-              <span>{{ scope.row.client_name }}</span>
-              <span class="rmm-muted">{{ scope.row.site_name }}</span>
+              <span :title="scope.row.client_name">{{
+                scope.row.client_name
+              }}</span>
+              <span class="rmm-muted" :title="scope.row.site_name">{{
+                scope.row.site_name
+              }}</span>
             </div>
           </q-td>
           <q-td key="site_name" :props="scope">{{ scope.row.site_name }}</q-td>
@@ -119,21 +126,40 @@
 
           <q-td key="agentstatus" :props="scope">
             <span
-              class="agent-status"
-              :class="`agent-status--${agentStatusMeta(scope.row.status).state}`"
+              class="agent-status rmm-pill"
+              :class="[
+                `rmm-pill--${agentStatusMeta(scope.row.status).state}`,
+                { 'agent-status--icon': powerEventMeta(scope.row) },
+              ]"
             >
-              <span class="agent-status__dot" aria-hidden="true" />
-              {{ agentStatusLabel(scope.row) }}
+              <template v-if="powerEventMeta(scope.row)">
+                <q-icon :name="powerEventMeta(scope.row).icon" size="16px" />
+                <span aria-hidden="true">Offline</span>
+                <span class="sr-only">{{
+                  powerEventMeta(scope.row).label
+                }}</span>
+              </template>
+              <template v-else>{{
+                agentStatusMeta(scope.row.status).label
+              }}</template>
             </span>
             <CellTip :text="statusTooltip(scope.row)" />
+            <span
+              v-if="scope.row.needs_reboot && !scope.colsMap.needs_reboot"
+              class="rmm-pill rmm-pill--warning agent-reboot"
+            >
+              <q-icon name="restart_alt" size="16px" />
+              <span class="sr-only">Reboot pending</span>
+              <CellTip text="Reboot pending" />
+            </span>
           </q-td>
 
           <q-td key="checks-status" :props="scope">
             <span
-              class="agent-status"
-              :class="`agent-status--${checksMeta(scope.row).state}`"
+              class="agent-status rmm-pill agent-status--icon"
+              :class="`rmm-pill--${checksMeta(scope.row).state}`"
             >
-              <q-icon :name="checksMeta(scope.row).icon" size="18px" />
+              <q-icon :name="checksMeta(scope.row).icon" size="16px" />
               {{ checksMeta(scope.row).label }}
             </span>
             <CellTip :text="checksTooltip(scope.row)" />
@@ -168,14 +194,35 @@
             <component
               :is="patchState(scope.row).to ? RouterLink : 'span'"
               :to="patchState(scope.row).to"
-              class="agent-status"
+              class="agent-status rmm-pill agent-status--icon"
               :class="patchState(scope.row).tone"
               @click="patchState(scope.row).to && $event.stopPropagation()"
             >
-              <q-icon :name="patchState(scope.row).icon" size="18px" />
+              <q-icon :name="patchState(scope.row).icon" size="16px" />
               {{ patchState(scope.row).text }}
               <CellTip :text="patchState(scope.row).tip" />
             </component>
+          </q-td>
+
+          <q-td key="backup" :props="scope">
+            <router-link
+              v-if="badges.has(scope.row.agent_id)"
+              class="agent-status rmm-pill agent-status--icon"
+              :class="badges.get(scope.row.agent_id).cls"
+              :to="{
+                name: 'Agent',
+                params: { agent_id: scope.row.agent_id },
+                query: { tab: 'images' },
+              }"
+              :aria-label="`Backup: ${badges.get(scope.row.agent_id).label}`"
+              @click.stop
+              @dblclick.stop
+            >
+              <q-icon name="backup" size="16px" />
+              {{ badges.get(scope.row.agent_id).label }}
+              <CellTip :text="backupTip(badges.get(scope.row.agent_id))" />
+            </router-link>
+            <span v-else class="rmm-muted">{{ NO_VALUE }}</span>
           </q-td>
 
           <q-td key="pendingactions" :props="scope">
@@ -197,14 +244,13 @@
           </q-td>
 
           <q-td key="needs_reboot" :props="scope">
-            <template v-if="scope.row.needs_reboot">
-              <q-icon :color="warnColor" name="fas fa-power-off">
-                <CellTip
-                  text="Reboot required — restart the device when safe"
-                />
-              </q-icon>
-              <span class="sr-only">Reboot required</span>
-            </template>
+            <span
+              v-if="scope.row.needs_reboot"
+              class="rmm-pill rmm-pill--warning agent-reboot"
+            >
+              <q-icon name="restart_alt" size="16px" /> Pending
+              <CellTip text="Reboot required — restart the device when safe" />
+            </span>
           </q-td>
 
           <q-td key="last_seen" :props="scope">
@@ -257,10 +303,15 @@
             :props="scope"
             class="agent-actions-cell"
             @click.stop
+            @dblclick.stop
+            @keydown.space.stop
           >
-            <RowActions :label="`Actions for ${deviceName(scope.row)}`">
-              <AgentActionMenu :agent="scope.row" />
-            </RowActions>
+            <div class="agent-actions">
+              <AgentRemoteActions :agent="scope.row" compact />
+              <RowActions :label="`Actions for ${deviceName(scope.row)}`">
+                <AgentActionMenu :agent="scope.row" />
+              </RowActions>
+            </div>
           </q-td>
         </q-tr>
       </template>
@@ -271,7 +322,12 @@
            beside the quick panel -->
       <template v-for="head in HEAD_CELLS" :key="head.slot" #[head.slot]="th">
         <q-th :auto-width="head.auto" :props="th" :class="head.cls">
-          <template v-if="head.icon && (head.iconOnly || iconHeads)">
+          <template v-if="head.phoneIcon && tableWidth < 430">
+            <q-icon :name="head.phoneIcon" size="16px" />
+            <span class="sr-only">{{ th.col.label }}</span>
+            <q-tooltip v-if="!head.tip">{{ th.col.label }}</q-tooltip>
+          </template>
+          <template v-else-if="head.icon && (head.iconOnly || iconHeads)">
             <q-icon :name="head.icon" :size="head.iconSize">
               <q-tooltip v-if="head.iconTip">{{ head.iconTip }}</q-tooltip>
             </q-icon>
@@ -326,6 +382,7 @@
             v-if="foot.pagesNumber > 1"
             v-model="pagination.page"
             v-bind="PAGER"
+            :max-pages="tableWidth < 430 ? 5 : 7"
             :max="foot.pagesNumber"
           />
         </div>
@@ -400,11 +457,12 @@ import { deviceName } from "@/utils/deviceName";
 import { notifySuccess, notifyWarning } from "@/utils/notify";
 import { sortableHeaders as vSortableHeaders } from "@/utils/sortableHeaders";
 import {
-  agentStatusLabel,
   agentStatusMeta,
   alertOverrideMeta,
   checksMeta,
+  NO_VALUE,
   platformMeta,
+  powerEventMeta,
   uptimeText,
 } from "@/utils/format";
 import {
@@ -417,6 +475,8 @@ import {
   statusTooltip,
 } from "@/components/agentTableRows";
 import { useAgentTableColumns } from "@/components/useAgentTableColumns";
+import { useAgentBackups } from "@/components/agents/useAgentBackups";
+import AgentRemoteActions from "@/components/agents/AgentRemoteActions.vue";
 import AgentActionMenu from "@/components/agents/AgentActionMenu.vue";
 import EmptyState from "@/components/ui/EmptyState.vue";
 import RowActions from "@/components/ui/RowActions.vue";
@@ -451,7 +511,6 @@ const emit = defineEmits([
 const PAGE_SIZE = 25;
 const FIRST_PAGE = { page: 1, rowsPerPage: PAGE_SIZE };
 const PAGER = {
-  maxPages: 7,
   boundaryNumbers: true,
   directionLinks: true,
   ellipses: true,
@@ -509,9 +568,11 @@ const HEAD_CELLS = [
   })),
   { name: "plat", auto: true },
   { name: "mon-type", auto: true },
-  { name: "checks-status" },
+  { name: "checks-status", phoneIcon: "fact_check" },
+  { name: "backup", phoneIcon: "backup" },
   {
     name: "patchespending",
+    phoneIcon: "system_update",
     auto: true,
     text: "Patches",
     pad: " ",
@@ -574,9 +635,6 @@ const contextMenus = new Map();
 // anchor of a shift-click range
 let rangeStart = null;
 
-const { tableColumns, iconHeads, shownColumns, pickerOptions, resetColumns } =
-  useAgentTableColumns(props, tableWidth);
-
 const activeId = computed(() => store.state.selectedRow);
 const loading = computed(() => store.state.agentTableLoading);
 const loadError = computed(() => store.state.agentsError);
@@ -591,6 +649,24 @@ CellTip.props = { text: String };
 
 // rows after search, filters and sort
 const shownRows = () => tableRef.value?.filteredSortedRows || [];
+
+const backupDenied = ref(false);
+const { tableColumns, iconHeads, shownColumns, pickerOptions, resetColumns } =
+  useAgentTableColumns(props, tableWidth, backupDenied);
+
+const badges = useAgentBackups(() => {
+  if (!shownColumns.value.includes("backup")) return [];
+  const start = (pagination.value.page - 1) * PAGE_SIZE;
+  return shownRows()
+    .slice(start, start + PAGE_SIZE)
+    .map((row) => row.agent_id);
+}, backupDenied);
+
+function backupTip(badge) {
+  return badge.verified
+    ? `Last verified backup: ${store.getters.formatDate(badge.verified)}`
+    : badge.tip || badge.label;
+}
 
 const osName = (row) => row.operating_system || platformMeta(row.plat).label;
 const moreTags = (row) =>
@@ -896,6 +972,7 @@ defineExpose({
 <style scoped>
 .agent-table {
   position: relative;
+  container-type: inline-size;
   display: flex;
   flex: 1 1 0%;
   flex-direction: column;
@@ -917,8 +994,8 @@ defineExpose({
 }
 
 .agent-table :deep(.q-table tbody td) {
-  height: 56px;
-  font-size: 13px;
+  height: 60px;
+  font-size: var(--rmm-fs-md);
 }
 
 .agent-table :deep(.q-table__bottom) {
@@ -962,26 +1039,30 @@ defineExpose({
   line-height: 1.3;
 }
 
+.agent-hostname,
+.agent-device__os {
+  max-width: clamp(130px, 16cqw, 260px);
+}
+
 .agent-hostname {
-  max-width: 260px;
-  overflow: hidden;
-  font-size: var(--rmm-fs-md);
   font-weight: 700;
+}
+
+.agent-hostname,
+.agent-device__os,
+.agent-scope span {
+  overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
 .agent-device__os,
 .agent-scope span:last-child {
-  max-width: 260px;
-  overflow: hidden;
   font-size: var(--rmm-fs-xs);
-  white-space: nowrap;
-  text-overflow: ellipsis;
 }
 
-.agent-scope span:first-child {
-  font-size: var(--rmm-fs-md);
+.agent-scope span {
+  max-width: clamp(100px, 12cqw, 220px);
 }
 
 .agent-category-icon {
@@ -992,71 +1073,60 @@ defineExpose({
   display: flex;
   gap: 4px;
   align-items: center;
-  max-width: 240px;
+  max-width: clamp(100px, 12cqw, 240px);
   font-size: var(--rmm-fs-xs);
 }
 
 .agent-tags .tag-chip {
+  min-width: 0;
   max-width: 110px;
 }
 
-/* dot or icon plus text; only those take the status colour */
-.agent-status {
-  --agent-status-base: var(--rmm-text-muted);
-  --agent-status-color: var(--agent-status-base);
-  display: inline-flex;
-  gap: 7px;
-  align-items: center;
-  color: var(--agent-status-color);
-  font-size: 13px;
-  font-weight: 500;
-  white-space: nowrap;
-  /* an icon cell sat 3px higher than a dot cell on the baseline */
+.agent-os {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--rmm-radius-sm);
+  color: var(--rmm-accent-text);
+  background: var(--rmm-accent-soft);
+}
+
+.agent-status,
+.agent-reboot {
   vertical-align: middle;
+  text-decoration: none;
+  white-space: nowrap;
+  line-height: 1.3;
 }
 
-.agent-status__dot {
-  flex-shrink: 0;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--agent-status-color);
+.agent-status--icon::before,
+.agent-reboot::before {
+  display: none;
 }
 
-.agent-status--positive {
-  --agent-status-base: var(--rmm-status-positive);
+a.agent-status:hover {
+  text-decoration: underline;
 }
 
-.agent-status--warning {
-  --agent-status-base: var(--rmm-status-warning);
+.agent-reboot {
+  margin-left: 4px;
+  padding-inline: 5px;
 }
 
-.agent-status--negative {
-  --agent-status-base: var(--rmm-status-negative);
+.agent-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
 }
 
-.agent-status--info {
-  --agent-status-base: var(--rmm-status-info);
+.agent-actions :deep(.q-btn) {
+  min-height: 32px;
+  min-width: 32px;
 }
 
-.agent-status--neutral {
-  --agent-status-base: var(--rmm-text-muted);
-}
-
-.agent-status--link {
-  --agent-status-base: var(--rmm-accent-text);
-}
-
-/* the selection tint and quasar's selected/hover overlays cost contrast;
-   there the status colour moves toward the text colour (>= 4.9:1 measured
-   on a hovered highlighted row, both themes) */
-.agent-table :deep(tr.selected .agent-status),
-.agent-table :deep(tr.highlight .agent-status) {
-  --agent-status-color: color-mix(
-    in srgb,
-    var(--agent-status-base) 60%,
-    var(--rmm-text)
-  );
+.agent-actions :deep(.q-icon) {
+  font-size: 18px;
 }
 
 /* sticky, so the row menu button stays in view when columns overflow;
@@ -1064,6 +1134,7 @@ defineExpose({
 .agent-table :deep(.agent-actions-cell) {
   position: sticky;
   right: 0;
+  box-shadow: inset 1px 0 var(--rmm-border);
   background: var(--rmm-surface);
 }
 
@@ -1071,7 +1142,7 @@ defineExpose({
    the cells scrolling under them; 44px is the checkbox column (16px
    padding, 20px box, 8px padding). Not on a phone: up to 350px wide, the
    two would cover every column scrolling under them */
-@media (min-width: 600px) {
+@container (min-width: 861px) {
   .agent-table :deep(.agent-sticky-left),
   .agent-table :deep(thead tr:first-child > th:first-child) {
     position: sticky;
@@ -1113,5 +1184,149 @@ defineExpose({
   background: linear-gradient(var(--rmm-accent-soft), var(--rmm-accent-soft)),
     linear-gradient(var(--rmm-accent-soft), var(--rmm-accent-soft)),
     var(--rmm-surface) !important;
+}
+
+@container (min-width: 861px) and (max-width: 1820px) {
+  .agent-table :deep(.q-table tr > :is(td, th):not(:first-child, :last-child)) {
+    padding-inline: 5px;
+  }
+
+  .agent-status {
+    padding-inline: 6px;
+    gap: 4px;
+  }
+
+  .agent-device__os,
+  .agent-hostname {
+    max-width: 14cqw;
+  }
+
+  .agent-scope span,
+  .agent-tags {
+    max-width: 10cqw;
+  }
+}
+
+@container (max-width: 860px) {
+  .agent-table :deep(.q-table),
+  .agent-table :deep(.q-table thead),
+  .agent-table :deep(.q-table tbody) {
+    display: block;
+  }
+
+  .agent-table :deep(.q-table thead) {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+  }
+
+  .agent-table :deep(.q-table .q-table--col-auto-width) {
+    width: auto;
+  }
+
+  .agent-table :deep(.q-table thead tr:first-child),
+  .agent-table :deep(.q-table tbody tr[role="row"]) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    height: auto;
+  }
+
+  .agent-table :deep(.q-table thead tr:first-child) {
+    padding-inline: 8px;
+    border-bottom: 1px solid var(--rmm-border);
+  }
+
+  .agent-table :deep(.q-table thead tr:first-child > th) {
+    position: static;
+    display: inline-flex;
+    align-items: center;
+    padding-inline: 4px;
+    border: 0;
+    box-shadow: none;
+  }
+
+  .agent-table :deep(.q-table tbody tr[role="row"] > td) {
+    display: flex;
+    align-items: center;
+    height: auto;
+    min-height: 36px;
+    padding: 4px;
+    border: 0;
+    background: transparent !important;
+    box-shadow: none;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .agent-table :deep(.q-table tbody tr[role="row"]) {
+    border-bottom: 1px solid var(--rmm-border);
+    padding: 6px 8px;
+  }
+
+  .agent-table :deep(tr[role="row"]:hover) {
+    background: var(--rmm-surface-3);
+  }
+
+  .agent-table :deep(tr[role="row"] > td::before),
+  .agent-table :deep(tr[role="row"] > td::after) {
+    display: none;
+  }
+
+  .agent-table :deep(tr.highlight),
+  .agent-table :deep(tr.selected) {
+    background: var(--rmm-accent-soft);
+    box-shadow: inset 3px 0 var(--rmm-accent);
+  }
+
+  .agent-table :deep(td.agent-actions-cell) {
+    position: relative;
+    box-shadow: none;
+    order: -1;
+    margin-left: auto;
+  }
+
+  .agent-table :deep(td.agent-sticky-left) {
+    order: -2;
+  }
+
+  .agent-table :deep(td.agent-device-cell) {
+    flex: 1 1 calc(100% - 168px);
+    min-width: 0;
+  }
+
+  .agent-hostname,
+  .agent-device__os {
+    max-width: 100%;
+  }
+
+  .agent-table-footer {
+    flex-wrap: wrap;
+  }
+}
+
+@container (max-width: 460px) {
+  .agent-os {
+    display: none;
+  }
+
+  .agent-actions {
+    gap: 0;
+  }
+
+  .agent-table :deep(td.agent-device-cell) {
+    flex-basis: calc(100% - 160px);
+  }
+
+  .agent-status {
+    padding-inline: 5px;
+    gap: 4px;
+  }
+}
+
+@container (max-width: 320px) {
+  .agent-table :deep(.q-table thead tr:first-child > th) {
+    padding-inline: 2px;
+  }
 }
 </style>
