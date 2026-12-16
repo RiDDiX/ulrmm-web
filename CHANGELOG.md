@@ -1,5 +1,15 @@
 # Web interface changelog
 
+## 2.16.12.2026 (2026-12-16)
+
+- Devices: **Remote Control** asks for the connection instead of starting MeshCentral at once: Mesh, RustDesk when the client is installed on the device, or VNC. It is in every row of the device list, in the side panel and on the device page
+- Devices: **Remote Background**, and the **Terminal** button that opened it, are now called **Remote Tools**. The terminal inside keeps its name. **Take Control** is now **Remote Control (Mesh)**
+- Devices: new **Backup** column with the backup state of each device, shown to roles that may see system images. A click opens the backups of the device. Users who chose their own columns turn it on under **Columns**
+- Devices: on narrow screens each device is a stacked row, so nothing has to be scrolled sideways
+- Device page: the header and the overview cards adapt to the width of the page, and the header is more compact on phones
+- Backups: the **Backups** tab of a device starts with its protection state and cards for the last backup, the recovery points, storage and verification. The rest is on the tabs **Recovery points**, **Performance & Diagnostics** and **Policy & schedule**
+- Backups: **Request backup** is now **Backup now**. **Recovery** on a point is now **Browse files** and **Restore**, and the less common actions of a point are under **Details**
+
 ## 1.16.12.2026 (2026-12-16)
 
 - Backups: **Recovery** for a verified point: browse and search files, download, push to a device, export a disk, test boot and recovery media. Downloads and exports run as jobs with status, expiry and **Delete export**
