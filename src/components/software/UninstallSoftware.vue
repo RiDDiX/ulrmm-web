@@ -14,7 +14,7 @@
         <q-input
           v-model="form.uninstallString"
           label="Uninstall command"
-          hint="Confirm or edit it; MSI commands already have /qn /norestart added"
+          hint="The agent uses /X for MSI packages and adds /qn and /norestart by default."
           input-class="rmm-mono"
           dense
           outlined

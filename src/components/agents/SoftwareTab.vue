@@ -183,7 +183,11 @@
 import { ref, computed, onBeforeUnmount, watch } from "vue";
 import { useQuasar } from "quasar";
 import { copyOutput } from "@/utils/helpers";
-import { formatSoftwareDate, sortSoftware } from "@/utils/software";
+import {
+  formatSoftwareDate,
+  sortSoftware,
+  uninstallCommand,
+} from "@/utils/software";
 import {
   uninstallAgentSoftware,
   fetchAgentSoftware,
@@ -347,7 +351,7 @@ const openInstall = () =>
 
 function uninstallState(row) {
   if (windows.value) {
-    return typeof row.uninstall === "string" && row.uninstall.trim()
+    return uninstallCommand(row)
       ? { enabled: true, reason: "" }
       : { enabled: false, reason: "No uninstall command is available." };
   }
@@ -385,21 +389,11 @@ function openUninstall(row) {
   const agentId = selectedAgent.value;
 
   if (windows.value) {
-    const lower = row.uninstall.toLowerCase();
-    // any UI switch already there wins over /qn
-    const hasUi = ["/qn", "/qb", "/qr", "/qf", "/quiet", "/passive"].some(
-      (flag) => lower.includes(flag),
-    );
-    const silent = lower.includes("msiexec")
-      ? [...(hasUi ? [] : ["/qn"]), "/norestart"].filter(
-          (flag) => !lower.includes(flag),
-        )
-      : [];
     $q.dialog({
       component: UninstallSoftware,
       componentProps: {
         softwareName: row.name,
-        initialUninstallString: [row.uninstall, ...silent].join(" "),
+        initialUninstallString: uninstallCommand(row),
       },
     }).onOk((data) =>
       uninstall(agentId, {

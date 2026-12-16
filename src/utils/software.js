@@ -6,6 +6,12 @@ const naturalCollator = new Intl.Collator(undefined, {
   sensitivity: "base",
 });
 
+export function uninstallCommand(row) {
+  return [row.quiet_uninstall, row.uninstall].find(
+    (value) => typeof value === "string" && value.trim(),
+  );
+}
+
 const sizeUnits = {
   b: 1,
   kb: 1000,
