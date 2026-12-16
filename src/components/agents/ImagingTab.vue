@@ -2,14 +2,23 @@
 <!-- SPDX-License-Identifier: FSL-1.1-ALv2 -->
 
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { useQuasar } from "quasar";
-import { FILES_METHOD, pointVolumes } from "./imagingVolumes";
+import { useTimestamp } from "@vueuse/core";
+import { fetchConsoleStepUp } from "@/api/accounts";
+import EmptyState from "@/components/ui/EmptyState.vue";
+import BackupOverview from "@/components/backups/BackupOverview.vue";
+import BackupPoint from "@/components/backups/BackupPoint.vue";
+import BackupRunDetails from "@/components/backups/BackupRunDetails.vue";
+import {
+  backupOverview,
+  trackingLabel,
+  verificationSummary,
+} from "@/components/backups/backupOverview";
 import { fetchAgents } from "@/api/agents";
 import { endpoint } from "@/api/http";
 import { useAgentTab } from "@/components/agents/useAgentTab";
 import BackupConfigFields from "@/components/backups/BackupConfigFields.vue";
-import BackupLayoutSummary from "@/components/backups/BackupLayoutSummary.vue";
 import BackupPolicyDialog from "@/components/backups/BackupPolicyDialog.vue";
 import BackupReadiness from "@/components/backups/BackupReadiness.vue";
 import { useStore } from "vuex";
@@ -20,11 +29,8 @@ import {
   HOLD_CAUSE,
   TRIGGERS,
   VSS_METHOD,
-  compressionText,
   deletePointPrompt,
-  fileCheckText,
   isVolumeMethod,
-  pointTime,
   returnFocus,
   copy,
   devicePayload,
@@ -34,13 +40,13 @@ import {
   hookConfirmPath,
   deviceSaveBody,
   needsReload,
-  pointLabel,
   pointMarks,
   refusalText,
   reloadState,
   restoreChoice,
   restoreChoices,
   runStatus,
+  runActive,
   stepUpText,
   syncLabel,
   syncState,
@@ -54,6 +60,20 @@ const $q = useQuasar();
 const store = useStore();
 const api = endpoint("/imaging/agents");
 const imaging = endpoint("/imaging");
+const tab = ref("points");
+const now = useTimestamp({ interval: 30_000 });
+const activePanel = ref(null);
+const recovery = ref(null);
+const sections = ref(null);
+function showSection(name) {
+  tab.value = name;
+  nextTick(() =>
+    sections.value?.$el.querySelector('[aria-selected="true"]')?.focus(),
+  );
+}
+const verification = ref({});
+// A zero-byte transfer can also be a normal full. Only creation identifies a synthetic point.
+const syntheticIds = ref(new Set());
 const info = ref(null),
   form = ref({}),
   resets = ref([]),
@@ -106,6 +126,10 @@ const {
   clear: () => {
     actionGeneration += 1;
     clearTimeout(checkTimer);
+    tab.value = "points";
+    recovery.value = null;
+    verification.value = {};
+    syntheticIds.value.clear();
     info.value = null;
     approval.value = null;
     grant.value = null;
@@ -156,7 +180,7 @@ function checkRequested() {
   clearTimeout(checkTimer);
   checkTimer = setTimeout(reloadIdle, 10_000);
 }
-// an ended run stays shown with its final log while the tab reloads
+// Keep the final log available in Diagnostics while the tab reloads.
 function runEnded(run) {
   shownRun.value = run;
   load();
@@ -175,7 +199,6 @@ const isLinuxOffline = (image) =>
   image?.native?.method === "linux-offline-disk-v1";
 const isMac = (image) => image?.native?.method === "macos-timemachine-disk-v1";
 const isWindows = (image) => image?.native?.method === "windows-wbadmin-tar-v1";
-const isFiles = (image) => image?.native?.method === FILES_METHOD;
 const isVss = (image) => image?.native?.method === VSS_METHOD;
 const isVolumes = (image) => isVolumeMethod(image?.native?.method);
 const needsTargetDisk = (image) => isWindows(image) || isVolumes(image);
@@ -217,9 +240,79 @@ function closeAssign() {
   assignPolicies.value = null;
   restoreAssign?.();
 }
-// a run picked from the list shows below the running one
-const pickedRun = computed(() =>
-  shownRun.value?.id === info.value?.active_run?.id ? null : shownRun.value,
+const summary = computed(
+  () => info.value && backupOverview(info.value, now.value),
+);
+const active = computed(() =>
+  runActive(info.value?.active_run) ? info.value.active_run : null,
+);
+const pickedRun = computed(() => {
+  if (shownRun.value && shownRun.value.id !== active.value?.id)
+    return shownRun.value;
+  return active.value ? null : info.value?.runs?.[0];
+});
+const cacheLimit = (run) =>
+  info.value.images.find((p) => p.id === run.image)?.storage_v2?.capture
+    ?.cache_mib;
+const protectionScopes = computed(() =>
+  [
+    { kind: "policies", label: "Policy", row: info.value.policy },
+    {
+      kind: "targets",
+      label: "Target",
+      row: targetOptions.value.find((t) => t.id === info.value.config.target),
+    },
+  ].filter((scope) => scope.row),
+);
+const recoveryPoint = computed(
+  () =>
+    recovery.value &&
+    info.value?.images.find(
+      (row) => row.id === recovery.value.id && row.status === "verified",
+    ),
+);
+function recover(row, view = "files") {
+  if (store.state.is_superuser) recovery.value = { id: row.id, view };
+  else if (info.value.can_restore) authorize("restore", row);
+}
+
+const refreshVersion = ref(0);
+function refresh() {
+  refreshVersion.value++;
+  load();
+}
+// Only request the latest point's jobs when the console is already unlocked.
+// All other checks go through the recovery dialog, including key unlock.
+watch(
+  [
+    () => summary.value?.latest?.id,
+    () => summary.value?.latest?.verified_at,
+    () => store.state.is_superuser,
+    refreshVersion,
+  ],
+  async (_, _previous, onCleanup) => {
+    const point = summary.value?.latest;
+    if (!store.state.is_superuser) verification.value = {};
+    if (!point || !store.state.is_superuser || point.storage_v2?.mode === "zk")
+      return;
+    delete verification.value[point.id];
+    const controller = new AbortController();
+    onCleanup(() => controller.abort());
+    const { signal } = controller;
+    try {
+      const { remaining } = await fetchConsoleStepUp();
+      if (signal.aborted || !(remaining > 0)) return;
+      const { jobs } = await imaging.post(
+        `/recovery/${point.id}/jobs/`,
+        {},
+        { silent: true, signal },
+      );
+      if (!signal.aborted && !recovery.value)
+        verification.value[point.id] = verificationSummary(jobs);
+    } catch {
+      // Recovery may require a new step-up. The point itself is still available.
+    }
+  },
 );
 // image: the point a refusal (409 with a reason) is about
 async function action(run, success, image = null) {
@@ -244,6 +337,12 @@ async function action(run, success, image = null) {
   } finally {
     if (actionGeneration === generation) busy.value = false;
   }
+}
+// the browser checks min and max before the form rules and cannot focus a
+// field in a closed group: open it for both
+function revealInvalidField(element) {
+  const group = element.closest("details");
+  if (group) group.open = true;
 }
 function save() {
   const body = deviceSaveBody(payload.value, native.value?.volumes);
@@ -310,7 +409,10 @@ function synthetic(image) {
             ? api.post(`/${id}/images/${image.id}/synthetic/`, {}, config)
             : null,
         ),
-      () => notifySuccess("Synthetic full created"),
+      ({ image_id }) => {
+        syntheticIds.value.add(image_id);
+        notifySuccess("Synthetic full created");
+      },
       image,
     ),
   );
@@ -579,411 +681,219 @@ function acknowledge(image) {
 </script>
 
 <template>
-  <section class="q-pa-md">
-    <div class="row items-center q-gutter-sm">
-      <h3 class="rmm-label">Backups</h3>
-      <q-btn
-        flat
-        dense
-        icon="refresh"
-        aria-label="Refresh backups"
-        :loading="loading"
-        :disable="busy"
-        @click="load"
-      />
-    </div>
-    <q-banner v-if="message || error" dense class="rmm-banner-warning">{{
-      message || errorMessage
-    }}</q-banner>
+  <section class="imaging q-pa-md" aria-label="Backups">
+    <q-banner
+      v-if="message || error"
+      dense
+      role="alert"
+      class="rmm-banner-warning"
+    >
+      {{ message || errorMessage }}
+      <template v-if="!info" #action>
+        <q-btn dense flat label="Retry" :loading="loading" @click="load" />
+      </template>
+    </q-banner>
+    <q-linear-progress
+      v-if="loading && !info"
+      indeterminate
+      aria-label="Loading backups"
+    />
     <template v-if="info">
-      <p>{{ info.capability.reason }}</p>
-      <template v-if="native?.scope">
-        <p v-if="info.capability.supported">
-          <strong>Agent capture</strong>
-          {{ native.ready ? "Ready" : "Waiting for preparation" }}
-        </p>
-        <p><strong>Backup scope</strong> {{ native.scope }}</p>
-        <p><strong>Recovery</strong> {{ native.recovery }}</p>
-        <p v-if="native.encryption">
-          <strong>Source and local backup encryption</strong>
-          {{ native.encryption }}
-        </p>
-      </template>
-      <p v-if="info.at_rest">
-        <strong>Current backup folder ({{ info.config.destination }})</strong>
-        {{ info.at_rest }}
-      </p>
-      <p v-if="isMac(info.capability) && form.network_mode === 'internal'">
-        Internal-only macOS backups wait for a verifiable WireGuard-bound
-        connection.
-      </p>
-      <div v-if="info.sync" class="q-my-sm" role="status">
-        <span
-          class="rmm-pill q-mr-xs"
-          :class="syncState(info.sync.state).cls"
-          >{{ syncState(info.sync.state).label }}</span
-        >
-        {{ syncLabel(info.sync, formatDate) }}
-        <div v-for="item in info.sync.errors" :key="item.field">
-          {{ fieldLabel(item.field) }}: {{ item.message }}
-        </div>
-      </div>
-      <q-banner
-        v-if="info.hold"
-        dense
-        rounded
-        class="rmm-banner-warning q-my-sm"
-        role="status"
-      >
-        A backup settings change waits for confirmation because
-        {{ HOLD_CAUSE[info.hold.cause] ?? info.hold.cause }} (by
-        {{ info.hold.author || "an unknown user" }},
-        {{ formatDate(info.hold.created_at) }}).
-        <div v-if="holdNote?.hash === info.hold.proposed_hash">
-          {{ holdNote.text }}
-        </div>
-        <q-markup-table
-          flat
-          dense
-          class="rmm-table q-mt-xs"
-          aria-label="Held changes"
-        >
-          <thead>
-            <tr>
-              <th class="text-left">Setting</th>
-              <th class="text-left">Now</th>
-              <th class="text-left">After confirming</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="change in info.hold.changes" :key="change.field">
-              <td>{{ fieldLabel(change.field) }}</td>
-              <td style="white-space: pre-line">
-                {{ valueText(change.field, change.held, targetRows) }}
-              </td>
-              <td style="white-space: pre-line">
-                {{ valueText(change.field, change.proposed, targetRows) }}
-              </td>
-            </tr>
-          </tbody>
-        </q-markup-table>
-        <template v-if="info.can_manage" #action>
-          <q-btn
-            flat
-            dense
-            no-caps
-            label="Reject"
-            :disable="busy"
-            @click="decideHold('reject')"
-          />
-          <q-btn
-            flat
-            dense
-            no-caps
-            color="primary"
-            label="Confirm"
-            :disable="busy"
-            @click="decideHold('confirm')"
-          />
-        </template>
-      </q-banner>
-      <div v-if="info.can_manage" class="row items-center q-gutter-sm q-my-xs">
-        <router-link :to="{ name: 'Backups' }" class="rmm-link"
-          >Backup policies</router-link
-        >
-        <span v-if="info.policy" class="rmm-muted"
-          >Assigned policy {{ info.policy.name }}</span
-        >
-        <q-btn
-          v-if="native?.method"
-          flat
-          dense
-          no-caps
-          label="Assign a backup policy…"
-          :disable="busy"
-          @click="openAssign"
-        />
-      </div>
-      <template v-if="info.capability.supported">
-        <p v-if="!info.storage.configured && info.storage.problem">
-          {{ info.storage.problem }} Backups and checks wait until it is back.
-        </p>
-        <p v-else-if="!info.storage.configured">
-          System images are not set up on this server yet.
-          <template v-if="info.can_manage">
-            Set the folder in Global Settings > System Images, which also shows
-            the command that prepares it. Details are in the
-            <a
-              href="https://github.com/RiDDiX/ulrmm/blob/main/docs/CLIENT_IMAGING.md#server-setup"
-              target="_blank"
-              rel="noopener"
-              class="rmm-link"
-              >client imaging guide</a
-            >.
-          </template>
-        </p>
-        <p v-else-if="info.can_manage">
-          Stored on the ULRMM server in {{ info.storage.location }} ·
-          {{ fmtBytes(info.storage.free_bytes) }} free. Backups wait while less
-          than {{ fmtBytes(info.storage.reserve_bytes) }} would stay free.
-        </p>
-        <p v-for="use in info.usage ?? []" :key="use.target">
-          This device stores {{ fmtBytes(use.stored_bytes) }} on target
-          {{ use.name
-          }}<template v-if="use.quota_bytes">
-            of a {{ fmtBytes(use.quota_bytes) }} quota</template
-          >.
-        </p>
-        <q-form @submit="save" class="q-gutter-sm">
-          <BackupConfigFields
-            v-if="info.effective"
-            v-model="form"
-            mode="device"
-            :effective="info.effective"
-            :targets="targetOptions"
-            :internal="info.storage.internal"
-            :volumes="
-              isVolumes(info.capability) ? (native.volumes ?? []) : null
-            "
-            :windows="agentPlatform === 'windows'"
-            :suspended="info.hooks_suspended ?? []"
-            :can-run-scripts="info.can_run_scripts ?? false"
-            :agent-id="selectedAgent"
-            :disabled="!writable || busy"
-            :pending="payload"
-            @reset="resetField"
-            @undo-reset="undoReset"
-            @confirm-hook="confirmHook"
-          />
-          <p v-if="info.config.next_run">
-            Next scheduled request: {{ formatDate(info.config.next_run) }}
-          </p>
-          <!-- the form is long: keep the actions in view while scrolling -->
-          <div v-if="info.can_manage" class="imaging-actions">
-            <p v-if="writable && dirty">
-              Save device settings before requesting a backup.
-            </p>
-            <q-btn
-              label="Save device settings"
-              type="submit"
-              dense
-              no-caps
-              :flat="!dirty"
-              :unelevated="dirty"
-              :color="dirty ? 'primary' : undefined"
-              :disable="!writable || busy || !dirty"
-            />
-            <q-btn
-              label="Request backup"
-              color="primary"
-              dense
-              no-caps
-              :disable="!writable || busy || dirty"
-              @click="queue"
-            />
-          </div>
-        </q-form>
-        <div v-if="info.can_manage && showLegacyPairing" class="q-mt-md">
-          <p v-if="info.pairing">
-            Offline capture paired with {{ info.pairing.disk_id }} until
-            {{ formatDate(info.pairing.expires_at) }}.
-          </p>
-          <p v-else>
-            Pair an offline recovery environment to claim scheduled backups
-            automatically.
-          </p>
-          <q-btn
-            :label="
-              info.pairing
-                ? 'Replace capture pairing…'
-                : 'Pair offline capture…'
-            "
-            dense
-            flat
-            no-caps
-            :disable="!writable || busy || dirty"
-            @click="authorize('pair')"
-          />
-          <q-btn
-            v-if="info.pairing"
-            label="Unpair…"
-            dense
-            flat
-            no-caps
-            :disable="busy || !!error"
-            @click="revokePairing"
-          />
-        </div>
-      </template>
-      <BackupReadiness
-        v-if="info.checks"
-        :agent-id="selectedAgent"
-        :checks="info.checks"
-        :ready="info.ready"
-        :not-ready-reason="info.not_ready_reason"
-        :can-manage="info.can_manage"
-        @requested="checkRequested"
+      <BackupOverview
+        :info="info"
+        :summary="summary"
+        :busy="busy"
+        :loading="loading"
+        :writable="writable"
+        :error="!!error"
+        :dirty="dirty"
+        :verification="verification[summary.latest?.id]"
+        :tracking="trackingLabel(activePanel?.detail.counters, native?.method)"
+        @queue="queue"
+        @refresh="refresh"
+        @restore="recover"
+        @settings="showSection('policy')"
+        @verify="
+          recover(
+            $event,
+            verification[$event.id]?.preview ? 'preview' : 'verify',
+          )
+        "
       />
       <BackupRunPanel
-        v-for="run in [info.active_run, pickedRun].filter(Boolean)"
-        :key="run.id"
+        v-if="active"
+        ref="activePanel"
+        :key="active.id"
         :agent-id="selectedAgent"
-        :run="run"
+        :run="active"
         :can-manage="info.can_manage"
         @ended="runEnded"
       />
-      <q-list
-        v-if="info.runs?.length"
+      <q-banner
+        v-if="
+          !info.capability.supported ||
+          !info.storage.configured ||
+          info.ready === false
+        "
+        class="rmm-banner-warning"
         dense
-        separator
-        class="q-mt-md"
-        aria-label="Recent runs"
       >
-        <q-item-label header>Recent runs</q-item-label>
-        <q-item v-for="run in info.runs.slice(0, 10)" :key="run.id">
-          <q-item-section>
-            <q-item-label
-              >{{ formatDate(run.created_at) }} ·
-              {{ TRIGGERS[run.trigger] ?? run.trigger }}
-              <span
-                class="rmm-pill q-ml-xs"
-                :class="runStatus(run.status).cls"
-                >{{ runStatus(run.status).label }}</span
-              ></q-item-label
-            >
-            <q-item-label v-if="run.reason" caption>{{
-              run.reason
-            }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-btn
-              flat
-              dense
-              no-caps
-              label="Details"
-              :aria-label="`Details of the run ${formatDate(run.created_at)}`"
-              :disable="
-                run.id === info.active_run?.id || run.id === shownRun?.id
-              "
-              @click="shownRun = run"
-            />
-          </q-item-section>
-        </q-item>
-      </q-list>
-      <q-list separator class="q-mt-md" aria-label="Images">
-        <q-item v-for="row in info.images" :key="row.id">
-          <q-item-section>
-            <q-item-label
-              >{{ formatDate(pointTime(row)) }} · {{ row.status }} ·
-              {{ pointLabel(row) }}</q-item-label
-            >
-            <q-item-label caption
-              >{{ row.id }} · {{ row.destination }} ·
-              {{ row.network_mode }}</q-item-label
-            >
-            <q-item-label caption>{{ row.reason }}</q-item-label>
-            <q-item-label v-if="row.native?.scope" caption>{{
-              row.native.scope
-            }}</q-item-label>
-            <template v-if="isVolumes(row)">
-              <q-item-label v-if="isFiles(row)" caption
-                >Volumes ·
-                {{ pointVolumes(row.native).join(", ") }}</q-item-label
+        {{
+          !info.capability.supported
+            ? info.capability.reason
+            : !info.storage.configured
+              ? info.storage.problem || "Backup storage is not configured."
+              : info.not_ready_reason || "Device is not ready."
+        }}
+        <template #action
+          ><q-btn
+            dense
+            flat
+            label="Diagnostics"
+            @click="showSection('diagnostics')"
+        /></template>
+      </q-banner>
+      <q-banner
+        v-if="
+          (info.hold ||
+            info.sync?.state === 'error' ||
+            info.hooks_suspended?.length) &&
+          tab !== 'policy'
+        "
+        dense
+        class="rmm-banner-warning"
+        role="status"
+      >
+        {{
+          info.hold
+            ? "A settings change needs confirmation."
+            : info.sync?.state === "error"
+              ? "The device refused the latest settings."
+              : "Backup hooks are suspended."
+        }}
+        <template #action
+          ><q-btn
+            flat
+            dense
+            label="Review settings"
+            @click="showSection('policy')"
+        /></template>
+      </q-banner>
+      <q-tabs
+        v-model="tab"
+        ref="sections"
+        class="backup-tabs"
+        align="left"
+        inline-label
+        dense
+        no-caps
+        active-color="primary"
+        indicator-color="primary"
+        aria-label="Backup sections"
+      >
+        <q-tab
+          id="backup-tab-points"
+          aria-controls="backup-points"
+          name="points"
+          icon="layers"
+          ><span>Recovery<span class="wide"> points</span></span></q-tab
+        >
+        <q-tab
+          id="backup-tab-diagnostics"
+          aria-controls="backup-diagnostics"
+          name="diagnostics"
+          icon="speed"
+          ><span
+            ><span class="wide">Performance &amp; </span>Diagnostics</span
+          ></q-tab
+        >
+        <q-tab
+          id="backup-tab-policy"
+          aria-controls="backup-policy"
+          name="policy"
+          icon="event"
+          ><span>Policy<span class="wide"> &amp; schedule</span></span></q-tab
+        >
+      </q-tabs>
+      <div
+        v-show="tab === 'points'"
+        id="backup-points"
+        role="tabpanel"
+        tabindex="0"
+        aria-labelledby="backup-tab-points"
+        class="rmm-card"
+      >
+        <div v-if="info.images.length" role="group" aria-label="Images">
+          <BackupPoint
+            v-for="row in info.images"
+            :key="row.id"
+            :row="row"
+            :synthetic="syntheticIds.has(row.id)"
+            :now="now"
+            :verification="verification[row.id]"
+          >
+            <template #actions>
+              <template
+                v-if="row.status === 'verified' && store.state.is_superuser"
               >
-              <q-item-label v-if="row.native.missing?.length" caption
-                >Not backed up on this device ·
-                {{ row.native.missing.join(", ") }}</q-item-label
-              >
-              <q-item-label v-if="isFiles(row) && row.native.report" caption
-                >Changed while read {{ row.native.report.changed }} · vanished
-                {{ row.native.report.vanished }} · skipped
-                {{ row.native.report.skipped }}</q-item-label
-              >
-            </template>
-            <q-item-label v-if="row.native?.encryption" caption>{{
-              row.native.encryption
-            }}</q-item-label>
-            <q-item-label v-if="row.native?.storage_encryption" caption>
-              Server storage · {{ row.native.storage_encryption }}
-            </q-item-label>
-            <q-item-label caption>
-              {{ compressionText(row) }}
-              <template v-if="row.verified_at">
-                · {{ row.size?.toLocaleString() }} stored bytes ·
-                {{ row.raw_size?.toLocaleString() }} raw bytes
-                <template v-if="row.native?.method">
-                  · {{ row.new_bytes?.toLocaleString() }} new bytes</template
+                <q-btn
+                  dense
+                  flat
+                  color="primary"
+                  icon="folder_open"
+                  label="Browse files"
+                  @click="recover(row)"
+                />
+                <q-btn
+                  dense
+                  flat
+                  label="Restore"
+                  icon-right="arrow_drop_down"
+                  aria-haspopup="menu"
                 >
+                  <q-menu>
+                    <q-list>
+                      <q-item
+                        v-close-popup
+                        clickable
+                        @click="recover(row, 'center')"
+                        ><q-item-section
+                          >Delta / full restore</q-item-section
+                        ></q-item
+                      >
+                      <q-item
+                        v-close-popup
+                        clickable
+                        @click="recover(row, 'verify')"
+                        ><q-item-section
+                          >Verify / export P2V</q-item-section
+                        ></q-item
+                      >
+                      <q-item
+                        v-if="info.can_restore"
+                        v-close-popup
+                        clickable
+                        :disable="busy || !!error"
+                        @click="authorize('restore', row)"
+                        ><q-item-section
+                          >Authorize offline restore…</q-item-section
+                        ></q-item
+                      >
+                    </q-list>
+                  </q-menu>
+                </q-btn>
               </template>
-              <template v-else>
-                · {{ row.offset?.toLocaleString() }} bytes received</template
-              >
-            </q-item-label>
-            <q-item-label
-              v-if="row.verified_at"
-              caption
-              style="overflow-wrap: anywhere"
-              >Verified {{ formatDate(row.verified_at) }} · Raw SHA-256
-              {{ row.raw_sha256 || row.sha256 }}</q-item-label
-            >
-            <q-item-label
-              v-if="row.status === 'verified' && row.native?.file_check"
-              caption
-              >{{ fileCheckText(row.native.file_check) }}</q-item-label
-            >
-            <q-item-label v-if="row.storage_v2" caption>
-              AES-256-GCM ·
-              {{
-                row.storage_v2.mode === "zk"
-                  ? "Zero knowledge"
-                  : "Central escrow"
-              }}
-              · {{ row.storage_v2.dedup_scope }} deduplication
-              <template v-if="pointMarks(row).locked">
-                · {{ row.storage_v2.lock_mode }} lock</template
-              >
-            </q-item-label>
-            <q-item-label v-if="pointMarks(row).locked" caption>
-              <q-icon name="lock" size="14px" aria-hidden="true" />
-              Locked until {{ formatDate(row.locked_until) }}: it cannot be
-              deleted and retention keeps it.
-            </q-item-label>
-            <q-item-label v-if="row.delete_after" caption>
-              <span class="rmm-pill rmm-pill--warning">Deletion pending</span>
-              Deleted at {{ formatDate(row.delete_after) }} unless the deletion
-              is cancelled · requested by
-              {{ row.delete_requested_by || "an unknown user"
-              }}<template v-if="row.delete_reason">
-                · {{ row.delete_reason }}</template
-              >
-            </q-item-label>
-            <q-item-label v-if="pointMarks(row).suspicious" caption>
-              <span class="rmm-pill rmm-pill--negative">Abnormal change</span>
-              This point holds far more changed data than usual. Retention of
-              this device and target deletes no point until it is acknowledged.
-            </q-item-label>
-            <q-item-label v-else-if="row.acknowledged_at" caption>
-              Abnormal change acknowledged by
-              {{ row.acknowledged_by || "an unknown user" }},
-              {{ formatDate(row.acknowledged_at) }}
-            </q-item-label>
-            <q-expansion-item
-              v-if="row.native?.layout_summary"
-              dense
-              dense-toggle
-              label="Disk layout"
-              class="q-mt-xs"
-            >
-              <BackupLayoutSummary :native="row.native" />
-            </q-expansion-item>
-          </q-item-section>
-          <q-item-section side>
-            <BackupRecovery
-              v-if="store.state.is_superuser && row.status === 'verified'"
-              :key="row.id"
-              :row="row"
-              :source="selectedAgent"
-            />
+              <q-btn
+                v-else-if="info.can_restore && row.status === 'verified'"
+                dense
+                flat
+                color="primary"
+                icon="restore"
+                label="Restore…"
+                :disable="busy || !!error"
+                @click="authorize('restore', row)"
+              />
+            </template>
             <BackupStorage
               v-if="row.storage_v2?.mode === 'zk'"
               kind="point"
@@ -1023,15 +933,6 @@ function acknowledge(image) {
               label="Protected"
               :disable="busy || !!error"
               @update:model-value="protect(row, $event)"
-            />
-            <q-btn
-              v-if="info.can_restore && row.status === 'verified'"
-              label="Restore…"
-              dense
-              flat
-              no-caps
-              :disable="busy || !!error"
-              @click="authorize('restore', row)"
             />
             <q-btn
               v-if="
@@ -1087,12 +988,376 @@ function acknowledge(image) {
               :disable="busy || !!error"
               @click="deleteImage(row)"
             />
-          </q-item-section>
-        </q-item>
-      </q-list>
-      <p v-if="!info.images.length" class="rmm-muted">
-        No images for this device.
-      </p>
+          </BackupPoint>
+        </div>
+        <EmptyState
+          v-else
+          icon="backup"
+          title="No recovery points yet"
+          :text="
+            writable
+              ? 'Run the first backup or configure a schedule in Settings.'
+              : 'Backups for this device will appear here.'
+          "
+        />
+      </div>
+      <div
+        v-show="tab === 'diagnostics'"
+        id="backup-diagnostics"
+        role="tabpanel"
+        tabindex="0"
+        aria-labelledby="backup-tab-diagnostics"
+        class="section-stack"
+      >
+        <template v-if="tab === 'diagnostics'">
+          <section v-if="activePanel" class="rmm-card q-pa-md">
+            <h4 class="rmm-card__title">
+              Active run · {{ formatDate(activePanel.detail.created_at) }}
+            </h4>
+            <BackupRunDetails
+              :detail="activePanel.detail"
+              :lines="activePanel.log.lines"
+              :cache-limit="cacheLimit(activePanel.detail)"
+            />
+          </section>
+          <BackupRunPanel
+            v-if="pickedRun"
+            :key="pickedRun.id"
+            history
+            :agent-id="selectedAgent"
+            :run="pickedRun"
+            :cache-limit="cacheLimit(pickedRun)"
+            :can-manage="info.can_manage"
+            @ended="runEnded"
+          />
+          <q-list
+            v-if="info.runs?.length"
+            dense
+            separator
+            class="rmm-card q-py-sm"
+            aria-label="Recent runs"
+          >
+            <q-item-label header>Recent runs</q-item-label>
+            <q-item v-for="run in info.runs.slice(0, 10)" :key="run.id">
+              <q-item-section>
+                <q-item-label
+                  >{{ formatDate(run.created_at) }} ·
+                  {{ TRIGGERS[run.trigger] ?? run.trigger }}
+                  <span
+                    class="rmm-pill q-ml-xs"
+                    :class="runStatus(run.status).cls"
+                    >{{ runStatus(run.status).label }}</span
+                  ></q-item-label
+                >
+                <q-item-label v-if="run.reason" caption>{{
+                  run.reason
+                }}</q-item-label>
+              </q-item-section>
+              <q-item-section side>
+                <q-btn
+                  flat
+                  dense
+                  no-caps
+                  label="Details"
+                  :aria-label="`Details of the run ${formatDate(run.created_at)}`"
+                  :disable="
+                    run.id === info.active_run?.id || run.id === pickedRun?.id
+                  "
+                  @click="shownRun = run"
+                />
+              </q-item-section>
+            </q-item>
+          </q-list>
+
+          <div class="support-grid">
+            <BackupReadiness
+              v-if="info.checks"
+              class="rmm-card q-pa-md"
+              :agent-id="selectedAgent"
+              :checks="info.checks"
+              :ready="info.ready"
+              :not-ready-reason="info.not_ready_reason"
+              :can-manage="info.can_manage"
+              @requested="checkRequested"
+            />
+            <section class="rmm-card q-pa-md">
+              <h4 class="rmm-card__title q-mb-sm">Device and storage</h4>
+              <p>{{ info.capability.reason }}</p>
+              <template v-if="native?.scope">
+                <p v-if="info.capability.supported">
+                  <strong>Agent capture</strong>
+                  {{ native.ready ? "Ready" : "Waiting for preparation" }}
+                </p>
+                <p><strong>Backup scope</strong> {{ native.scope }}</p>
+                <p><strong>Recovery</strong> {{ native.recovery }}</p>
+                <p v-if="native.encryption">
+                  <strong>Source and local backup encryption</strong>
+                  {{ native.encryption }}
+                </p>
+              </template>
+              <p v-if="info.at_rest">
+                <strong
+                  >Current backup folder ({{ info.config.destination }})</strong
+                >
+                {{ info.at_rest }}
+              </p>
+              <p
+                v-if="
+                  isMac(info.capability) && form.network_mode === 'internal'
+                "
+              >
+                Internal-only macOS backups wait for a verifiable
+                WireGuard-bound connection.
+              </p>
+              <p v-if="!info.storage.configured && info.storage.problem">
+                {{ info.storage.problem }} Backups and checks wait until it is
+                back.
+              </p>
+              <p v-else-if="!info.storage.configured">
+                System images are not set up on this server yet.
+                <template v-if="info.can_manage">
+                  Set the folder in Global Settings > System Images, which also
+                  shows the command that prepares it. Details are in the
+                  <a
+                    href="https://github.com/RiDDiX/ulrmm/blob/main/docs/CLIENT_IMAGING.md#server-setup"
+                    target="_blank"
+                    rel="noopener"
+                    class="rmm-link"
+                    >client imaging guide</a
+                  >.
+                </template>
+              </p>
+              <p v-else-if="info.can_manage">
+                Stored on the ULRMM server in {{ info.storage.location }} ·
+                {{ fmtBytes(info.storage.free_bytes) }} free. Backups wait while
+                less than {{ fmtBytes(info.storage.reserve_bytes) }} would stay
+                free.
+              </p>
+              <p v-for="use in info.usage ?? []" :key="use.target">
+                This device stores {{ fmtBytes(use.stored_bytes) }} on target
+                {{ use.name
+                }}<template v-if="use.quota_bytes">
+                  of a {{ fmtBytes(use.quota_bytes) }} quota</template
+                >.
+              </p>
+            </section>
+          </div>
+        </template>
+      </div>
+      <div
+        v-show="tab === 'policy'"
+        id="backup-policy"
+        role="tabpanel"
+        tabindex="0"
+        aria-labelledby="backup-tab-policy"
+        class="section-stack"
+      >
+        <section class="rmm-card q-pa-md">
+          <div class="policy-heading">
+            <h4 class="rmm-card__title">
+              {{ info.policy?.name ?? "Device settings" }}
+            </h4>
+            <span
+              v-if="info.sync"
+              class="rmm-pill"
+              :class="syncState(info.sync.state).cls"
+              >{{ syncState(info.sync.state).label }}</span
+            >
+            <q-space />
+            <template v-if="info.can_manage">
+              <router-link :to="{ name: 'Backups' }" class="rmm-link"
+                >Backup policies</router-link
+              >
+              <q-btn
+                v-if="native?.method"
+                dense
+                flat
+                color="primary"
+                icon="assignment"
+                label="Assign a backup policy…"
+                :disable="busy"
+                @click="openAssign"
+              />
+            </template>
+          </div>
+          <div
+            v-if="info.sync"
+            class="rmm-muted text-caption q-mt-sm"
+            role="status"
+          >
+            {{ syncLabel(info.sync, formatDate) }}
+            <div v-for="item in info.sync.errors" :key="item.field">
+              {{ fieldLabel(item.field) }}: {{ item.message }}
+            </div>
+          </div>
+        </section>
+        <q-banner
+          v-if="info.hold"
+          dense
+          rounded
+          class="rmm-banner-warning q-my-sm"
+          role="status"
+        >
+          A backup settings change waits for confirmation because
+          {{ HOLD_CAUSE[info.hold.cause] ?? info.hold.cause }} (by
+          {{ info.hold.author || "an unknown user" }},
+          {{ formatDate(info.hold.created_at) }}).
+          <div v-if="holdNote && holdNote.hash === info.hold.proposed_hash">
+            {{ holdNote.text }}
+          </div>
+          <q-markup-table
+            flat
+            dense
+            wrap-cells
+            class="rmm-table backup-facts q-mt-xs"
+            aria-label="Held changes"
+          >
+            <thead>
+              <tr>
+                <th class="text-left">Setting</th>
+                <th class="text-left">Now</th>
+                <th class="text-left">After confirming</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="change in info.hold.changes" :key="change.field">
+                <td data-label="Setting">{{ fieldLabel(change.field) }}</td>
+                <td data-label="Now" style="white-space: pre-line">
+                  {{ valueText(change.field, change.held, targetRows) }}
+                </td>
+                <td data-label="After confirming" style="white-space: pre-line">
+                  {{ valueText(change.field, change.proposed, targetRows) }}
+                </td>
+              </tr>
+            </tbody>
+          </q-markup-table>
+          <template v-if="info.can_manage" #action>
+            <q-btn
+              flat
+              dense
+              no-caps
+              label="Reject"
+              :disable="busy"
+              @click="decideHold('reject')"
+            />
+            <q-btn
+              flat
+              dense
+              no-caps
+              color="primary"
+              label="Confirm"
+              :disable="busy"
+              @click="decideHold('confirm')"
+            />
+          </template>
+        </q-banner>
+
+        <section
+          v-if="store.state.is_superuser && protectionScopes.length"
+          class="rmm-card q-pa-md"
+        >
+          <h4 class="rmm-card__title q-mb-xs">Encryption, WORM and capture</h4>
+          <div class="text-caption rmm-muted">
+            Changes apply to future backups across the selected policy or
+            storage target.
+          </div>
+          <div
+            v-for="scope in protectionScopes"
+            :key="scope.kind + scope.row.id"
+            class="row items-center justify-between q-mt-sm"
+          >
+            <span>{{ scope.label }} · {{ scope.row.name }}</span>
+            <BackupStorage :kind="scope.kind" :row="scope.row" />
+          </div>
+        </section>
+        <template v-if="info.capability.supported">
+          <q-form
+            @submit="save"
+            @invalid.capture="revealInvalidField($event.target)"
+            @validation-error="revealInvalidField($event.$el)"
+            class="section-stack"
+          >
+            <BackupConfigFields
+              v-if="info.effective"
+              v-model="form"
+              mode="device"
+              :effective="info.effective"
+              :targets="targetOptions"
+              :internal="info.storage.internal"
+              :volumes="
+                isVolumes(info.capability) ? (native.volumes ?? []) : null
+              "
+              :windows="agentPlatform === 'windows'"
+              :suspended="info.hooks_suspended ?? []"
+              :can-run-scripts="info.can_run_scripts ?? false"
+              :agent-id="selectedAgent"
+              :disabled="!writable || busy"
+              :pending="payload"
+              @reset="resetField"
+              @undo-reset="undoReset"
+              @confirm-hook="confirmHook"
+            />
+            <!-- the form is long: keep the actions in view while scrolling -->
+            <div v-if="info.can_manage && dirty" class="imaging-actions">
+              <p v-if="writable">
+                Save device settings before requesting a backup.
+              </p>
+              <q-btn
+                label="Save device settings"
+                type="submit"
+                dense
+                no-caps
+                unelevated
+                color="primary"
+                :disable="!writable || busy"
+              />
+            </div>
+          </q-form>
+          <div
+            v-if="info.can_manage && showLegacyPairing"
+            class="rmm-card q-pa-md"
+          >
+            <p v-if="info.pairing">
+              Offline capture paired with {{ info.pairing.disk_id }} until
+              {{ formatDate(info.pairing.expires_at) }}.
+            </p>
+            <p v-else>
+              Pair an offline recovery environment to claim scheduled backups
+              automatically.
+            </p>
+            <q-btn
+              :label="
+                info.pairing
+                  ? 'Replace capture pairing…'
+                  : 'Pair offline capture…'
+              "
+              dense
+              flat
+              no-caps
+              :disable="!writable || busy || dirty"
+              @click="authorize('pair')"
+            />
+            <q-btn
+              v-if="info.pairing"
+              label="Unpair…"
+              dense
+              flat
+              no-caps
+              :disable="busy || !!error"
+              @click="revokePairing"
+            />
+          </div>
+        </template>
+      </div>
+      <BackupRecovery
+        v-if="recoveryPoint && store.state.is_superuser"
+        :key="recoveryPoint.id"
+        :source="selectedAgent"
+        :row="recoveryPoint"
+        :initial-tab="recovery.view"
+        @verification="verification[recoveryPoint.id] = $event"
+        @close="recovery = null"
+      />
     </template>
     <BackupPolicyDialog
       v-if="assignPolicies && info"
@@ -1365,6 +1630,118 @@ function acknowledge(image) {
 </template>
 
 <style scoped>
+.imaging,
+.section-stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  overflow-wrap: anywhere;
+}
+.imaging {
+  container-type: inline-size;
+  background: var(--rmm-bg);
+}
+.imaging > *,
+.section-stack > * {
+  min-width: 0;
+}
+.support-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
+  gap: 16px;
+  font-size: var(--rmm-fs-sm);
+}
+.support-grid > * {
+  margin: 0;
+  min-width: 0;
+}
+.support-grid p {
+  margin: 8px 0;
+}
+.policy-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.policy-heading .rmm-card__title {
+  white-space: normal;
+}
+.backup-tabs {
+  border-bottom: 1px solid var(--rmm-border);
+  color: var(--rmm-text-muted);
+}
+.backup-tabs :deep(.q-tab) {
+  min-height: 42px;
+}
+.backup-tabs :deep(.q-tab__icon) {
+  font-size: 18px;
+  margin-right: 8px;
+}
+.backup-tabs :deep(.q-tab:focus-visible) {
+  outline-offset: -2px;
+}
+@container (max-width:670px) {
+  .wide,
+  .backup-tabs :deep(.q-tab__icon) {
+    display: none;
+  }
+  .backup-tabs :deep(.q-tab) {
+    padding: 0 6px;
+    min-width: 0;
+    font-size: var(--rmm-fs-sm);
+  }
+}
+@media (max-width: 599px) {
+  .imaging {
+    padding: 10px;
+    gap: 12px;
+  }
+}
+/* Tables keep their column headers for assistive technology in narrow panels. */
+@container (max-width: 800px) {
+  .imaging :deep(.backup-facts table) {
+    display: block;
+  }
+  .imaging :deep(.backup-facts thead) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .imaging :deep(.backup-facts tbody) {
+    display: grid;
+    gap: 8px;
+  }
+  .imaging :deep(.backup-facts tbody tr) {
+    display: grid;
+    height: auto;
+    border: 1px solid var(--rmm-border);
+    border-radius: var(--rmm-radius-sm);
+    padding: 8px;
+  }
+  .imaging :deep(.backup-facts tbody td) {
+    display: grid;
+    grid-template-columns: minmax(84px, 30%) minmax(0, 1fr);
+    gap: 8px;
+    align-items: center;
+    height: auto;
+    border: 0;
+    padding: 4px;
+    text-align: left;
+  }
+  .imaging :deep(.backup-facts .q-table tbody td[data-label]::before) {
+    position: static;
+    background: none;
+    content: attr(data-label);
+    font-weight: 600;
+    color: var(--rmm-text-muted);
+  }
+  .imaging :deep(.backup-facts td > div) {
+    grid-column: 2;
+  }
+}
 .imaging-actions {
   position: sticky;
   bottom: 0;
@@ -1379,7 +1756,8 @@ function acknowledge(image) {
 }
 
 .imaging-actions p {
-  flex-basis: 100%;
+  flex: 1 1 180px;
+  font-size: var(--rmm-fs-sm);
   margin: 0;
 }
 </style>

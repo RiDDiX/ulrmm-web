@@ -14,7 +14,13 @@ const rows = computed(() => layoutRows(props.native));
 </script>
 
 <template>
-  <q-markup-table flat dense class="rmm-table" aria-label="Disk layout">
+  <q-markup-table
+    flat
+    dense
+    wrap-cells
+    class="rmm-table backup-facts"
+    aria-label="Disk layout"
+  >
     <thead>
       <tr>
         <th class="text-left">Disk</th>
@@ -28,18 +34,22 @@ const rows = computed(() => layoutRows(props.native));
     </thead>
     <tbody>
       <tr v-for="row in rows" :key="`${row.disk}:${row.number}`">
-        <td class="rmm-mono" style="overflow-wrap: anywhere">
+        <td data-label="Disk" class="rmm-mono" style="overflow-wrap: anywhere">
           {{ row.disk }}
           <div v-if="row.system" class="rmm-muted">System disk</div>
         </td>
-        <td class="text-right rmm-num">{{ row.number }}</td>
-        <td>{{ row.role || NO_VALUE }}</td>
-        <td>{{ row.fs || NO_VALUE }}</td>
-        <td class="rmm-mono">{{ row.mount || NO_VALUE }}</td>
-        <td class="text-right rmm-num">
+        <td data-label="Partition" class="text-right rmm-num">
+          {{ row.number }}
+        </td>
+        <td data-label="Role">{{ row.role || NO_VALUE }}</td>
+        <td data-label="File system">{{ row.fs || NO_VALUE }}</td>
+        <td data-label="Drive letter" class="rmm-mono">
+          {{ row.mount || NO_VALUE }}
+        </td>
+        <td data-label="Size" class="text-right rmm-num">
           {{ row.size ? fmtBytes(row.size) : NO_VALUE }}
         </td>
-        <td>{{ row.imaged ? "Yes" : "No" }}</td>
+        <td data-label="In the image">{{ row.imaged ? "Yes" : "No" }}</td>
       </tr>
     </tbody>
   </q-markup-table>

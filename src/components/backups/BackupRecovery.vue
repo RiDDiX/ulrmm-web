@@ -2,7 +2,7 @@
 <!-- SPDX-License-Identifier: FSL-1.1-ALv2 -->
 
 <script setup>
-import { computed, onBeforeUnmount, reactive, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue";
 import { openURL, useQuasar } from "quasar";
 import { useStore } from "vuex";
 import { endpoint } from "@/api/http";
@@ -19,12 +19,15 @@ import {
   skippedPercent,
   timeLeft,
 } from "./recovery";
+import { verificationSummary } from "./backupOverview";
 import BackupStorage from "./BackupStorage.vue";
 
 const props = defineProps({
   row: { type: Object, required: true },
   source: { type: String, required: true },
+  initialTab: { type: String, default: "files" },
 });
+const emit = defineEmits(["close", "verification"]);
 const $q = useQuasar(),
   store = useStore(),
   api = endpoint("/imaging/recovery");
@@ -45,6 +48,7 @@ const parts = ref([]),
   truncated = ref(false);
 const nodes = ref([]),
   expanded = ref(["/"]);
+const preview = ref(null);
 const jobs = ref([]),
   profiles = ref([]),
   timeout = ref(90),
@@ -119,6 +123,7 @@ function reset() {
   expanded.value = ["/"];
   entries.value = [];
   jobs.value = [];
+  preview.value = null;
   profiles.value = [];
   selected.value = [];
   pair.value = null;
@@ -180,6 +185,11 @@ async function refresh(prompt = true) {
   const data = await request("jobs", {}, {}, prompt);
   if (!data || !show.value) return;
   jobs.value = data.jobs;
+  if (props.initialTab === "preview" && preview.value === null)
+    preview.value =
+      jobs.value.find((job) => job.action === "boot")?.id ?? false;
+  if (props.row.storage_v2?.mode !== "zk")
+    emit("verification", verificationSummary(data.jobs));
   profiles.value = data.profiles;
   if (jobs.value.some(activeJob)) {
     const poll = () => {
@@ -278,12 +288,11 @@ function activate(name) {
     await refresh();
   });
 }
-function open() {
-  reset();
+onMounted(() => {
   controller = new AbortController();
   show.value = true;
-  activate("files");
-}
+  activate(props.initialTab === "preview" ? "verify" : props.initialTab);
+});
 function closeSession() {
   const owned = expires.value && props.row.key;
   reset();
@@ -420,16 +429,8 @@ function addDriver() {
 }
 </script>
 <template>
-  <q-btn
-    flat
-    dense
-    no-caps
-    icon="restore_page"
-    label="Recovery"
-    @click="open"
-  />
-  <q-dialog v-model="show" @hide="closeSession">
-    <q-card class="recovery-card">
+  <q-dialog v-model="show" @hide="emit('close')">
+    <q-card class="recovery-card" style="max-width: 96vw">
       <q-card-section class="row items-center q-pb-sm">
         <div>
           <div class="text-h6">Backup recovery</div>
@@ -500,7 +501,7 @@ function addDriver() {
         />
       </q-card-section>
       <q-card-section v-if="tab === 'files'">
-        <div class="row items-center q-gutter-sm">
+        <div class="row items-center q-gutter-sm file-filters">
           <q-select
             v-model="partition"
             class="col"
@@ -827,12 +828,44 @@ function addDriver() {
                   · exit {{ j.result.exit_code }}</span
                 >
               </div>
-              <img
+              <button
                 v-if="j.result.screenshot"
-                :src="'data:image/png;base64,' + j.result.screenshot"
-                alt="QEMU console"
                 class="evidence"
-              />
+                type="button"
+                aria-label="Preview QEMU boot screenshot"
+                @click="preview = j.id"
+              >
+                <img
+                  :src="'data:image/png;base64,' + j.result.screenshot"
+                  alt="QEMU console"
+                />
+                <q-icon name="zoom_in" size="20px" />
+              </button>
+              <q-dialog
+                v-if="j.result.screenshot"
+                :model-value="preview === j.id"
+                @hide="preview = false"
+              >
+                <q-card class="q-pa-md" style="max-width: 96vw">
+                  <div class="row items-center q-mb-sm">
+                    <strong>QEMU boot · {{ date(j.created_at) }}</strong>
+                    <q-space />
+                    <q-btn
+                      flat
+                      round
+                      dense
+                      icon="close"
+                      v-close-popup
+                      aria-label="Close preview"
+                    />
+                  </div>
+                  <img
+                    :src="'data:image/png;base64,' + j.result.screenshot"
+                    alt="QEMU console"
+                    style="max-width: 100%"
+                  />
+                </q-card>
+              </q-dialog>
               <q-expansion-item
                 v-if="j.result.log"
                 dense
@@ -888,7 +921,14 @@ function addDriver() {
         </q-list>
       </q-card-section>
       <q-card-section v-else>
-        <q-stepper v-model="step" flat bordered color="primary" header-nav>
+        <q-stepper
+          :vertical="$q.screen.lt.sm"
+          v-model="step"
+          flat
+          bordered
+          color="primary"
+          header-nav
+        >
           <q-step :name="1" title="Target and mode" icon="storage">
             <div class="row q-gutter-md">
               <q-input
@@ -1216,7 +1256,7 @@ function addDriver() {
 <style scoped>
 .recovery-card {
   width: 1050px;
-  max-width: 96vw;
+  overflow-wrap: anywhere;
 }
 .folder-tree {
   max-height: 520px;
@@ -1224,14 +1264,33 @@ function addDriver() {
   overflow-wrap: anywhere;
 }
 .evidence {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   max-width: 100%;
-  width: 510px;
+  width: fit-content;
+  color: var(--rmm-accent-text);
+  background: var(--rmm-surface-2);
+  border: 1px solid var(--rmm-border);
+  border-radius: var(--rmm-radius-sm);
+  padding: 6px;
   margin-top: 12px;
+  cursor: zoom-in;
+}
+.evidence img {
+  width: 160px;
+  max-width: calc(100% - 28px);
 }
 pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   max-height: 270px;
   overflow: auto;
+}
+@media (max-width: 599px) {
+  .file-filters > .col,
+  .recovery-card .q-stepper .row > .col {
+    flex-basis: 100%;
+  }
 }
 </style>

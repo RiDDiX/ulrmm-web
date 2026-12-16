@@ -28,7 +28,13 @@ function tick(mount, on) {
 </script>
 
 <template>
-  <q-markup-table flat dense class="rmm-table" aria-label="Volumes">
+  <q-markup-table
+    flat
+    dense
+    wrap-cells
+    class="rmm-table backup-facts"
+    aria-label="Volumes"
+  >
     <thead>
       <tr>
         <th class="text-left">Back up</th>
@@ -42,7 +48,7 @@ function tick(mount, on) {
     </thead>
     <tbody>
       <tr v-for="row in rows" :key="row.key">
-        <td>
+        <td data-label="Back up">
           <q-checkbox
             v-if="row.tickable"
             dense
@@ -52,19 +58,19 @@ function tick(mount, on) {
             @update:model-value="tick(row.mount, $event)"
           />
         </td>
-        <td class="rmm-mono">{{ row.label }}</td>
-        <td>{{ row.fs || NO_VALUE }}</td>
-        <td class="text-right rmm-num">
+        <td data-label="Volume" class="rmm-mono">{{ row.label }}</td>
+        <td data-label="File system">{{ row.fs || NO_VALUE }}</td>
+        <td data-label="Size" class="text-right rmm-num">
           {{ row.size ? fmtBytes(row.size) : NO_VALUE }}
         </td>
-        <td class="text-right rmm-num">
+        <td data-label="Used" class="text-right rmm-num">
           {{ row.used ? fmtBytes(row.used) : NO_VALUE }}
         </td>
-        <td>
+        <td data-label="Status">
           {{ row.status }}
           <div v-if="row.reason" class="rmm-muted">{{ row.reason }}</div>
         </td>
-        <td>{{ row.consistencyLabel || NO_VALUE }}</td>
+        <td data-label="Consistency">{{ row.consistencyLabel || NO_VALUE }}</td>
       </tr>
     </tbody>
   </q-markup-table>

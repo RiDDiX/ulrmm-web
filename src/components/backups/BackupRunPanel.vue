@@ -7,23 +7,17 @@ import { useQuasar } from "quasar";
 import { useStore } from "vuex";
 import { endpoint } from "@/api/http";
 import BackupLimits from "./BackupLimits.vue";
-import { backupLimits } from "./backups";
+import BackupRunDetails from "./BackupRunDetails.vue";
 import { serverErrors } from "@/components/vault/stepUp";
 import { durationText, fmtBytes, NO_VALUE } from "@/utils/format";
 import { notifyError, notifySuccess } from "@/utils/notify";
 import {
-  dedupRatio,
-  hookName,
+  backupLimits,
   mergeLog,
-  msText,
   pollDecision,
   runActive,
   runProgress,
   runStatus,
-  runThroughput,
-  stageTimes,
-  storageDiagnosis,
-  warningText,
 } from "./backups";
 
 const props = defineProps({
@@ -31,6 +25,8 @@ const props = defineProps({
   // a run object of the device answer
   run: { type: Object, required: true },
   canManage: Boolean,
+  history: Boolean,
+  cacheLimit: Number,
 });
 const emit = defineEmits(["ended"]);
 const $q = useQuasar();
@@ -40,7 +36,9 @@ const api = endpoint("/imaging");
 const STEPS = {
   snapshot: "Snapshot",
   scan: "Scan",
-  transfer: "Transfer",
+  transfer: "Uploading",
+  hash: "Hashing",
+  seal: "Sealing",
   verify: "Verify",
   cleanup: "Cleanup",
 };
@@ -87,13 +85,7 @@ let timer = null,
 
 const counters = computed(() => detail.value.counters ?? {});
 const progress = computed(() => runProgress(counters.value));
-const permille = (v) =>
-  Number.isFinite(v) ? `${(v / 10).toFixed(1)} %` : NO_VALUE;
-// recomputed with each poll's answer; a running run counts up to now
-const throughput = computed(() => runThroughput(detail.value));
-const perSecond = (v) => (v === undefined ? NO_VALUE : `${fmtBytes(v)}/s`);
-const storage = computed(() => storageDiagnosis(counters.value));
-const stages = computed(() => stageTimes(counters.value));
+defineExpose({ detail, log });
 
 // one request at a time; a cancel, a new run or a timer during a request
 // polls again right after it
@@ -180,285 +172,175 @@ function confirmCancel() {
 </script>
 
 <template>
-  <section class="backup-run q-mt-md" :aria-labelledby="`run-${detail.id}`">
-    <div class="row items-center q-gutter-sm">
-      <h4 :id="`run-${detail.id}`" class="rmm-label q-my-none">
-        Backup run {{ formatDate(detail.created_at) }}
+  <section
+    class="rmm-card q-pa-md"
+    v-if="history || runActive(detail)"
+    :aria-labelledby="`run-${detail.id}`"
+  >
+    <div class="run-header">
+      <q-icon v-if="!history" name="sync" color="primary" size="22px" />
+      <h4 :id="`run-${detail.id}`" class="rmm-card__title">
+        {{ history ? "Backup run" : "Active backup" }}
+        <span v-if="history">{{ formatDate(detail.created_at) }}</span>
       </h4>
-      <span class="rmm-pill" :class="runStatus(detail.status).cls">{{
-        runStatus(detail.status).label
+      <span
+        v-if="detail.status !== 'running' || !detail.step"
+        role="status"
+        class="rmm-pill"
+        :class="runStatus(detail.status).cls"
+        >{{ runStatus(detail.status).label }}</span
+      >
+      <span
+        v-if="detail.step && runActive(detail)"
+        role="status"
+        class="rmm-pill rmm-pill--info"
+        >{{ STEPS[detail.step] ?? detail.step }}</span
+      >
+      <span v-if="detail.status === 'paused'" class="rmm-muted">{{
+        PAUSES[detail.pause_reason] ?? detail.pause_reason
       }}</span>
-      <span v-if="detail.step" class="rmm-muted"
-        >Step {{ STEPS[detail.step] ?? detail.step }}</span
-      >
-      <span v-if="detail.status === 'paused'" class="rmm-muted"
-        >Paused, {{ PAUSES[detail.pause_reason] ?? detail.pause_reason }}</span
-      >
-      <q-space />
-      <template
-        v-if="
-          canManage &&
-          runActive(detail) &&
-          detail.limits &&
-          detail.step !== 'verify' &&
-          !detail.cancel_requested
-        "
-      >
+      <div v-if="canManage && runActive(detail)" class="run-controls">
+        <template
+          v-if="
+            detail.limits &&
+            detail.step !== 'verify' &&
+            !detail.cancel_requested
+          "
+        >
+          <q-btn
+            flat
+            dense
+            no-caps
+            :icon="detail.paused_by_user ? 'play_arrow' : 'pause'"
+            :label="detail.paused_by_user ? 'Resume' : 'Pause'"
+            :loading="adjusting"
+            @click="control({ paused: !detail.paused_by_user })"
+          />
+          <q-btn
+            flat
+            dense
+            no-caps
+            icon="tune"
+            label="Run limits"
+            @click="limits = backupLimits(detail.limits)"
+          />
+          <q-dialog :model-value="!!limits" @hide="limits = null">
+            <q-card
+              v-if="limits"
+              class="q-pa-md"
+              style="width: 560px; max-width: 95vw"
+            >
+              <h4 class="rmm-label">Limits for this run</h4>
+              <BackupLimits v-model="limits" />
+              <q-card-actions align="right">
+                <q-btn flat no-caps v-close-popup label="Cancel" />
+                <q-btn
+                  no-caps
+                  color="primary"
+                  label="Apply"
+                  :loading="adjusting"
+                  @click="control({ limits })"
+                /> </q-card-actions
+            ></q-card>
+          </q-dialog>
+        </template>
         <q-btn
           flat
           dense
           no-caps
-          :icon="detail.paused_by_user ? 'play_arrow' : 'pause'"
-          :label="detail.paused_by_user ? 'Resume' : 'Pause'"
-          :loading="adjusting"
-          @click="control({ paused: !detail.paused_by_user })"
+          color="negative"
+          label="Cancel run"
+          :loading="cancelling"
+          :disable="detail.cancel_requested"
+          @click="confirmCancel"
         />
-        <q-btn
-          flat
-          dense
-          no-caps
-          icon="tune"
-          label="Run limits"
-          @click="limits = backupLimits(detail.limits)"
-        />
-        <q-dialog :model-value="!!limits" @hide="limits = null">
-          <q-card
-            v-if="limits"
-            class="q-pa-md"
-            style="width: 560px; max-width: 95vw"
-          >
-            <h4 class="rmm-label">Limits for this run</h4>
-            <BackupLimits v-model="limits" />
-            <q-card-actions align="right">
-              <q-btn flat no-caps v-close-popup label="Cancel" />
-              <q-btn
-                no-caps
-                color="primary"
-                label="Apply"
-                :loading="adjusting"
-                @click="control({ limits })"
-              /> </q-card-actions
-          ></q-card>
-        </q-dialog>
-      </template>
-      <q-btn
-        v-if="canManage && runActive(detail)"
-        flat
-        dense
-        no-caps
-        color="negative"
-        label="Cancel run"
-        :loading="cancelling"
-        :disable="detail.cancel_requested"
-        @click="confirmCancel"
-      />
+      </div>
     </div>
     <p v-if="detail.cancel_requested && runActive(detail)" role="status">
       Cancel requested; the agent stops at its next report.
+    </p>
+    <p v-if="history && detail.step" class="rmm-muted text-caption q-my-xs">
+      Last stage · {{ STEPS[detail.step] ?? detail.step }}
     </p>
     <p v-if="detail.reason" class="q-my-xs">{{ detail.reason }}</p>
     <p v-if="detail.cancelled_by" class="rmm-muted q-my-xs">
       Cancelled by {{ detail.cancelled_by }}.
     </p>
     <p v-if="error" class="text-negative" role="alert">{{ error }}</p>
-    <q-linear-progress
-      v-if="runActive(detail) && progress !== null"
-      :value="progress"
-      size="8px"
-      class="q-my-xs"
-      :aria-label="`${Math.round(progress * 100)} percent read`"
-    />
-    <div class="backup-run__counters">
-      <span
-        >Read {{ fmtBytes(counters.bytes_read) }}
-        <template v-if="counters.expected_bytes"
-          >of {{ fmtBytes(counters.expected_bytes) }}</template
-        ></span
-      >
-      <span>Sent {{ fmtBytes(counters.bytes_sent) }}</span>
-      <span v-if="counters.bytes_transferred != null"
-        >New block payload {{ fmtBytes(counters.bytes_transferred) }}</span
-      >
-      <span
-        >Rate
-        {{ counters.rate ? `${fmtBytes(counters.rate)}/s` : NO_VALUE }}</span
-      >
-      <span>Remaining {{ durationText(counters.eta) }}</span>
-      <span
-        >Blocks
-        {{ counters.blocks_written ?? counters.blocks_new ?? NO_VALUE }} new of
-        {{ counters.blocks_read ?? NO_VALUE }} read
-        <template v-if="counters.blocks_deduped != null">
-          · {{ counters.blocks_deduped }} reused</template
-        ></span
-      >
-      <span>Deduplicated {{ permille(counters.dedup_permille) }}</span>
-      <span
-        >Compression saved {{ permille(counters.compression_permille) }}</span
-      >
-      <span>Dedup ratio {{ dedupRatio(counters) ?? NO_VALUE }}</span>
-      <span
-        >Average read {{ perSecond(throughput?.read) }} · sent
-        {{ perSecond(throughput?.sent) }}</span
-      >
-      <span v-if="counters.workers || counters.streams"
-        >Workers {{ counters.workers ?? 0 }} · upload streams
-        {{ counters.streams ?? 0 }}</span
-      >
-    </div>
-    <section
-      v-if="counters.snapshot_engine"
-      class="q-mt-md"
-      aria-label="Snapshot details"
-    >
-      <div class="text-weight-medium">Snapshot and change tracking</div>
-      <div class="backup-run__counters">
-        <span
-          >{{ counters.snapshot_engine }} ·
-          {{ msText(counters.snapshot_ms) }}</span
-        >
-        <span>Consistency {{ counters.app_consistency_status }}</span>
-        <span>CBT {{ counters.cbt_mode }}</span>
-        <span
-          >Unallocated blocks skipped
-          {{ counters.blocks_skipped_unallocated ?? NO_VALUE }}</span
-        >
-        <span v-if="counters.cache_peak_bytes != null"
-          >Peak staging budget {{ fmtBytes(counters.cache_peak_bytes) }}</span
-        >
-      </div>
-      <div
-        v-if="counters.cbt_fallback_reason"
-        class="q-mt-xs text-warning"
-        role="status"
-      >
-        Fallback · {{ counters.cbt_fallback_reason }}
-      </div>
-      <q-markup-table
-        v-if="counters.vss_writers?.length"
-        flat
-        dense
-        wrap-cells
+
+    <template v-if="runActive(detail)">
+      <q-linear-progress
+        :value="progress ?? 0"
+        :indeterminate="progress === null && detail.status === 'running'"
+        rounded
+        size="8px"
         class="q-mt-sm"
-      >
-        <thead>
-          <tr>
-            <th class="text-left">VSS writer</th>
-            <th>State</th>
-            <th>Error code</th>
-            <th>Scope</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="(writer, i) in counters.vss_writers" :key="i">
-            <td>{{ writer.name }}</td>
-            <td class="text-center">{{ writer.state }}</td>
-            <td class="text-center">{{ writer.error || NO_VALUE }}</td>
-            <td class="text-center">
-              {{ writer.included ? "Included" : "Ignored" }}
-            </td>
-          </tr>
-        </tbody>
-      </q-markup-table>
-    </section>
-    <div v-if="stages.length" class="q-mt-xs" role="group" aria-label="Stages">
-      <div class="text-caption rmm-muted">
-        Times are summed across workers and streams. Upload round trips include
-        storage writes and syncs. Stages can overlap.
+        :aria-label="
+          progress === null
+            ? 'Reading backup'
+            : `${Math.round(progress * 100)} percent read`
+        "
+      />
+      <div class="run-stats q-mt-sm rmm-num">
+        <strong v-if="progress !== null"
+          >{{ Math.round(progress * 100) }}%</strong
+        >
+        <span
+          >{{ fmtBytes(counters.bytes_read) }} read
+          <template v-if="counters.expected_bytes"
+            >of {{ fmtBytes(counters.expected_bytes) }}</template
+          ></span
+        >
+        <div class="rate">
+          <span>{{
+            counters.rate != null
+              ? (counters.rate / 2 ** 20).toFixed(1) + " MiB/s"
+              : NO_VALUE
+          }}</span>
+          <span>ETA {{ durationText(counters.eta) }}</span>
+        </div>
       </div>
-      <div class="backup-run__counters">
-        <span v-for="stage in stages" :key="stage.key"
-          >{{ stage.label }} {{ msText(stage.ms) }}</span
-        >
-      </div>
-    </div>
-    <div v-if="'storage_fs' in counters" class="text-caption q-mt-xs">
-      Storage filesystem {{ counters.storage_fs || "unknown" }}
-      <template v-if="storage">
-        · write and fsync took {{ storage.percent }}% of upload time</template
-      >
-    </div>
-    <q-banner
-      v-if="storage?.warn"
-      class="bg-warning text-black q-mt-sm"
-      dense
-      rounded
-      role="status"
-    >
-      <template #avatar
-        ><q-icon name="warning_amber" aria-hidden="true"
-      /></template>
-      Slow storage on {{ counters.storage_fs }}. Writes and fsync account for at
-      least half the upload time. Check share latency and compare with local
-      storage.
-    </q-banner>
-    <ul v-if="detail.warnings?.length" class="q-my-xs" aria-label="Warnings">
-      <li v-for="(w, index) in detail.warnings" :key="index">
-        <q-icon name="warning_amber" color="warning" aria-hidden="true" />
-        <span class="sr-only">Warning:</span> {{ warningText(w) }}
-      </li>
-    </ul>
-    <p v-if="detail.output_hidden && detail.hooks?.length" class="rmm-muted">
-      Hook output hidden: your role cannot run scripts on this device.
-    </p>
-    <q-list
-      v-if="detail.hooks?.length"
-      dense
-      separator
-      bordered
-      class="q-my-xs"
-      aria-label="Hook results"
-    >
-      <q-expansion-item
-        v-for="(h, index) in detail.hooks"
-        :key="index"
-        dense
-        :label="`${h.phase} · ${hookName(h)} · ${h.status}`"
-        :caption="`exit ${h.exit_code ?? NO_VALUE} · ${((h.duration_ms ?? 0) / 1000).toFixed(1)} s · ${h.sha256?.slice(0, 12) ?? ''}`"
-      >
-        <pre
-          v-if="h.stdout"
-          class="backup-run__log"
-          aria-label="Hook output"
-          tabindex="0"
-          >{{ h.stdout }}</pre
-        >
-        <pre
-          v-if="h.stderr"
-          class="backup-run__log"
-          aria-label="Hook error output"
-          tabindex="0"
-          >{{ h.stderr }}</pre
-        >
-      </q-expansion-item>
-    </q-list>
-    <pre
-      v-if="log.lines.length"
-      class="backup-run__log"
-      aria-label="Run log"
-      tabindex="0"
-      >{{ log.lines.join("\n") }}</pre
-    >
+    </template>
+    <BackupRunDetails
+      v-if="history"
+      :detail="detail"
+      :lines="log.lines"
+      :cache-limit="cacheLimit"
+    />
   </section>
 </template>
-
 <style scoped>
-.backup-run__counters {
+.run-header,
+.run-controls,
+.rate {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.run-header h4 {
+  white-space: normal;
+}
+.run-controls,
+.rate {
+  margin-left: auto;
+}
+.rate {
+  gap: 16px;
+}
+@container (max-width:670px) {
+  .run-controls {
+    margin-left: 0;
+    gap: 4px;
+  }
+  .run-header {
+    gap: 6px;
+  }
+}
+.run-stats {
   display: flex;
   flex-wrap: wrap;
   gap: 4px 16px;
-  font-size: var(--rmm-fs-xs);
-}
-
-.backup-run__log {
-  max-height: 240px;
-  margin: 4px 0;
-  padding: 8px;
-  overflow: auto;
-  font-size: var(--rmm-fs-xs);
-  white-space: pre-wrap;
-  background: var(--rmm-bg);
-  border: 1px solid var(--rmm-border);
-  border-radius: 6px;
+  font-size: var(--rmm-fs-sm);
 }
 </style>

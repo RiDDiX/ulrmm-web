@@ -3,6 +3,7 @@
 
 <script setup>
 import { computed, ref } from "vue";
+import HelpTip from "@/components/ui/HelpTip.vue";
 import ImagingVolumes from "@/components/agents/ImagingVolumes.vue";
 import { validSelector } from "@/components/agents/imagingVolumes";
 import { wholeNumberIn } from "@/utils/validation";
@@ -24,6 +25,8 @@ import {
   fieldShown,
   originLabel,
   returnFocus,
+  scheduleSummary,
+  valueText,
 } from "./backups";
 
 const props = defineProps({
@@ -84,6 +87,22 @@ const groups = computed(() =>
     (group) => group.keys.length,
   ),
 );
+// Show device settings at a glance while the fields stay mounted for validation.
+function groupSummary(keys) {
+  const values = props.modelValue;
+  if (keys.includes("schedule")) return scheduleSummary(values.schedule);
+  if (keys.includes("throttle")) return valueText("throttle", values.throttle);
+  if (keys.includes("hooks"))
+    return values.hooks?.length ? values.hooks.length + " configured" : "None";
+  if (keys.includes("target"))
+    return valueText("target", values.target, props.targets);
+  if (keys.includes("vss_writer_failure"))
+    return "VSS · " + values.vss_writer_failure;
+  if (keys.includes("alert_failures"))
+    return `Alert after ${values.alert_failures} ${values.alert_failures === 1 ? "failure" : "failures"}`;
+  return "";
+}
+
 const set = (key) => key in props.modelValue;
 const off = (key) =>
   props.disabled ||
@@ -143,13 +162,62 @@ function closePreview() {
 </script>
 
 <template>
-  <section v-for="group in groups" :key="group.label" class="q-mb-md">
-    <h4 class="rmm-label q-mt-sm q-mb-xs">{{ group.label }}</h4>
+  <component
+    v-for="group in groups"
+    :key="group.label"
+    :is="policy ? 'section' : 'details'"
+    :class="policy ? 'q-mb-md' : 'rmm-card device-group'"
+  >
+    <h4 v-if="policy" class="rmm-label q-mt-sm q-mb-xs">{{ group.label }}</h4>
+    <summary v-else>
+      <q-icon
+        class="disclosure"
+        name="chevron_right"
+        size="20px"
+        aria-hidden="true"
+      />
+      <strong>{{ group.label }}</strong>
+      <span
+        class="rmm-pill rmm-pill--warning"
+        v-if="group.keys.some((key) => fieldMark(key, pending))"
+        >Unsaved</span
+      >
+      <q-space />
+      <template v-if="group.keys.includes('gfs')">
+        <span v-if="modelValue.keep_last" class="tier"
+          >Last {{ modelValue.keep_last }}</span
+        >
+        <template v-for="tier in TIERS" :key="tier">
+          <span v-if="modelValue.gfs?.[tier]" class="tier"
+            >{{ modelValue.gfs[tier] }} {{ tier }}</span
+          >
+        </template>
+        <span
+          v-if="
+            !modelValue.keep_last && !TIERS.some((t) => modelValue.gfs?.[t])
+          "
+          class="tier"
+          >Keep all</span
+        >
+        <span v-if="modelValue.hold_days" class="tier"
+          ><q-icon name="lock" /> {{ modelValue.hold_days }} days</span
+        >
+      </template>
+      <span v-else class="rmm-muted text-caption">{{
+        groupSummary(group.keys)
+      }}</span>
+    </summary>
     <div class="backup-fields">
       <div
         v-for="key in group.keys"
         :key="key"
-        :class="{ 'backup-field--wide': WIDE.includes(key) }"
+        :class="{
+          'backup-field--wide':
+            WIDE.includes(key) &&
+            (key !== 'schedule' ||
+              policy ||
+              modelValue.schedule?.kind === 'calendar'),
+        }"
       >
         <div class="row items-center q-gutter-xs q-mb-xs">
           <q-toggle
@@ -163,7 +231,22 @@ function closePreview() {
             @update:model-value="toggle(key, $event)"
           />
           <template v-else>
-            <span class="text-caption">{{ fieldLabel(key) }}</span>
+            <span
+              v-if="
+                !NUMBERS[key] &&
+                !CHOICES[key] &&
+                ![
+                  'target',
+                  'network_mode',
+                  'timezone',
+                  'quota_bytes',
+                  'schedule',
+                ].includes(key)
+              "
+              class="rmm-label"
+              >{{ fieldLabel(key) }}</span
+            >
+            <HelpTip v-if="NUMBERS[key] && HINTS[key]" :text="HINTS[key]" />
             <OriginChip
               :origin="fields[key]?.origin"
               :locked="fields[key]?.locked"
@@ -219,7 +302,8 @@ function closePreview() {
             outlined
             dense
             :label="fieldLabel(key)"
-            :hint="HINTS[key]"
+            :hint="policy ? HINTS[key] : undefined"
+            hide-bottom-space
             :disable="off(key)"
             @update:model-value="update(key, Number($event))"
           />
@@ -447,7 +531,7 @@ function closePreview() {
         </p>
       </div>
     </div>
-  </section>
+  </component>
   <RetentionPreview
     v-if="preview"
     :agent-id="agentId"
@@ -459,12 +543,49 @@ function closePreview() {
 <style scoped>
 .backup-fields {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
   gap: 12px 16px;
   align-items: start;
 }
 
 .backup-field--wide {
   grid-column: 1 / -1;
+}
+
+.device-group summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 16px;
+  cursor: pointer;
+}
+.device-group summary::-webkit-details-marker {
+  display: none;
+}
+.device-group summary:focus-visible {
+  outline: 2px solid var(--rmm-focus);
+  outline-offset: -2px;
+}
+.device-group summary:hover {
+  background: var(--rmm-surface-2);
+}
+.device-group[open] .disclosure {
+  transform: rotate(90deg);
+}
+.device-group .backup-fields {
+  border-top: 1px solid var(--rmm-border);
+  padding: 16px;
+  gap: 20px 16px;
+}
+.backup-fields > div {
+  min-width: 0;
+}
+.tier {
+  background: var(--rmm-accent-soft);
+  color: var(--rmm-accent-text);
+  font-size: var(--rmm-fs-xs);
+  padding: 3px 8px;
+  border-radius: var(--rmm-radius-sm);
 }
 </style>
