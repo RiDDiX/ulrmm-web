@@ -2,6 +2,7 @@
 <!-- SPDX-License-Identifier: FSL-1.1-ALv2 -->
 
 <script setup>
+import BackupStorage from "./BackupStorage.vue";
 import { computed, onMounted, ref } from "vue";
 import { useQuasar } from "quasar";
 import { useStore } from "vuex";
@@ -234,6 +235,7 @@ onMounted(load);
       </template>
       <template #body-cell-actions="cell">
         <q-td :props="cell" class="text-right">
+          <BackupStorage kind="targets" :row="cell.row" />
           <q-btn
             dense
             flat

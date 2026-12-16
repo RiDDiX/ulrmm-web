@@ -63,15 +63,26 @@ export async function loginFailureText(err, fallback) {
     : fallback;
 }
 
-// drop the request body on reject. console.error would print
-// passwords and script inputs. callers use status and data
-function withoutBody(error) {
-  const config = error.config && { ...error.config, data: undefined };
-  const response = error.response && { ...error.response, config };
-  return { ...error, config, response };
+// Both the Axios error and its response can retain the original request,
+// including credentials, signing payloads and recovery session headers.
+export function withoutRequest(error) {
+  const { name, message, code, status, response, __CANCEL__ } = error;
+  return {
+    name,
+    message,
+    code,
+    status,
+    __CANCEL__,
+    response: response && {
+      status: response.status,
+      statusText: response.statusText,
+      data: response.data,
+      headers: response.headers,
+    },
+  };
 }
 
-const reject = (error) => Promise.reject(withoutBody(error));
+const reject = (error) => Promise.reject(withoutRequest(error));
 
 const signedIn = () => useAuthStore().token != null;
 

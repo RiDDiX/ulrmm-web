@@ -717,20 +717,50 @@ export function dedupRatio({ blocks_read: read, blocks_new: sent } = {}) {
   return read > 0 && sent > 0 ? `${(read / sent).toFixed(1)}:1` : null;
 }
 
-const STAGES = [
+const LEGACY_STAGES = [
   ["ms_read", "Read"],
   ["ms_pack", "Hash and compress"],
   ["ms_lookup", "Server lookup"],
   ["ms_upload", "Upload"],
+];
+const CAPTURE_STAGES = [
+  ["snapshot_ms", "Snapshot"],
+  ["read_ms", "Read"],
+  ["hash_dedup_ms", "Hash and dedup lookup"],
+  ["compress_ms", "Compress"],
+  ["encrypt_ms", "Encrypt"],
+  ["net_transfer_ms", "Upload round trips"],
+];
+const STORAGE_STAGES = [
+  ["ingest_write_ms", "Storage write"],
+  ["fsync_ms", "Storage sync (fsync)"],
   ["ms_wait", "Reader waiting for uploads"],
   ["ms_throttle", "Bandwidth limit"],
 ];
-// the stage times a parallel run reports; serial runs and older agents send
-// none, the list is empty then
-export const stageTimes = (counters = {}) =>
-  STAGES.filter(([key]) => typeof counters[key] === "number").map(
-    ([key, label]) => ({ key, label, ms: counters[key] }),
-  );
+
+export function stageTimes(counters = {}) {
+  const measured = ([key]) => Number.isFinite(counters[key]);
+  const stages = CAPTURE_STAGES.some(measured) ? CAPTURE_STAGES : LEGACY_STAGES;
+  return [...stages, ...STORAGE_STAGES]
+    .filter(measured)
+    .map(([key, label]) => ({ key, label, ms: counters[key] }));
+}
+
+// Storage work is included in PUT round trips. Both are summed over streams.
+export function storageDiagnosis(counters = {}) {
+  const { storage_fs: fs, ingest_write_ms: write, fsync_ms: sync } = counters;
+  const upload = counters.net_transfer_ms ?? counters.ms_upload;
+  if (![write, sync, upload].every(Number.isFinite) || upload <= 0) return null;
+  const share = (write + sync) / upload;
+  return {
+    percent: (100 * share).toFixed(1),
+    warn:
+      share >= 0.5 &&
+      /^(9p|virtiofs|nfs4?|cifs|smb[23]?|fuse[.]sshfs|ceph|glusterfs)$/i.test(
+        fs,
+      ),
+  };
+}
 
 // "850 ms", "12.4 s", from a minute on as durationText
 export function msText(ms) {
@@ -1067,4 +1097,74 @@ export function keptByLabel(rule) {
 export function returnFocus() {
   const opener = document.activeElement;
   return () => nextTick(() => opener?.focus?.());
+}
+
+export function backupLimits(value = {}) {
+  return {
+    upload_mib: value.upload_mib ?? 0,
+    cpu_percent: value.cpu_percent ?? 100,
+    ...(value.priority ? { priority: value.priority } : {}),
+    throttle: {
+      default_kbps: value.throttle?.default_kbps ?? 0,
+      rules: (value.throttle?.rules ?? []).map((rule) => ({
+        ...rule,
+        days: [...rule.days],
+      })),
+    },
+  };
+}
+
+function captureOptions(c = {}) {
+  const files = c.mode === "files";
+  return {
+    mode: c.mode ?? "native",
+    cache_mib: c.cache_mib ?? 512,
+    source: c.source ?? "",
+    encryption: files ? "logical" : (c.encryption ?? "logical"),
+    writer_policy: c.writer_policy ?? "strict",
+    exclude_paging: c.exclude_paging ?? true,
+    exclude_shadow: c.exclude_shadow ?? false,
+    snapshot_mib: c.snapshot_mib ?? 1024,
+    freeze: c.freeze ?? false,
+    include: files ? [...(c.include ?? [])] : [],
+    exclude: files ? [...(c.exclude ?? [])] : [],
+    max_size: files ? (c.max_size ?? 0) : 0,
+  };
+}
+
+export function storageOptions(options = {}) {
+  return {
+    capture: captureOptions(options.capture),
+    mode: options.mode ?? "escrow",
+    dedup_scope: options.dedup_scope ?? "site",
+    sync_mode: options.sync_mode ?? "checkpoint_batch",
+    lock_mode: options.lock_mode ?? "governance",
+    lock_days: options.lock_days ?? 0,
+    ...backupLimits(options),
+  };
+}
+
+// Only creation or rotation of a zero-knowledge key requires the secret.
+// Consent for global deduplication must be given again for every save.
+export function protectionBody(options, existing, rotate, accept, passphrase) {
+  const result = storageOptions(options);
+  const c = result.capture;
+  if (!Number.isInteger(c.cache_mib) || c.cache_mib < 8 || c.cache_mib > 4096)
+    throw new Error("Choose a cache limit between 8 and 4096 MiB.");
+  if (c.mode !== "native" && !c.source.trim())
+    throw new Error("Select a disk, volume or path.");
+  if (c.mode === "native" && c.cache_mib === 512) delete result.capture;
+  if (result.dedup_scope === "global") {
+    if (!accept) throw new Error("Confirm cross-tenant deduplication first.");
+    result.accept_global = true;
+  }
+  if (result.lock_mode === "compliance" && !(result.lock_days > 0))
+    throw new Error("Set a nonzero compliance retention period.");
+  if (rotate) result.rotate = true;
+  if (result.mode === "zk" && (rotate || existing !== "zk")) {
+    if (!passphrase || passphrase.length < 16)
+      throw new Error("Enter at least 16 characters or select a key file.");
+    result.passphrase = passphrase;
+  }
+  return result;
 }

@@ -4,6 +4,9 @@
 import { describe, expect, it } from "vitest";
 import { computed, reactive } from "vue";
 import {
+  backupLimits,
+  protectionBody,
+  storageOptions,
   DEFAULTS,
   EDITED,
   GROUPS,
@@ -35,6 +38,7 @@ import {
   runThroughput,
   scrubCoverage,
   stageTimes,
+  storageDiagnosis,
   ALERT_KINDS,
   HINTS,
   NUMBERS,
@@ -1324,6 +1328,54 @@ describe("run figures", () => {
       ["ms_throttle", 5],
     ]);
   });
+  it("shows all eight stages once, including measured zero and no guessed times", () => {
+    const times = {
+      snapshot_ms: 0,
+      read_ms: 3,
+      hash_dedup_ms: 2,
+      compress_ms: 1,
+      encrypt_ms: 0,
+      net_transfer_ms: 9,
+      ingest_write_ms: 1,
+      fsync_ms: 7,
+    };
+    expect(
+      stageTimes({ ...times, ms_read: 3, ms_upload: 9, ms_pack: 2 }).map(
+        ({ key, ms }) => [key, ms],
+      ),
+    ).toEqual(Object.entries(times));
+    expect(
+      stageTimes({ read_ms: null, ms_pack: 20, fsync_ms: 0 }).map(
+        ({ key }) => key,
+      ),
+    ).toEqual(["ms_pack", "fsync_ms"]);
+  });
+  it("warns for shared storage from half of measured PUT time", () => {
+    const timing = { net_transfer_ms: 100, ingest_write_ms: 10, fsync_ms: 40 };
+    for (const storage_fs of ["9p", "nfs", "nfs4", "cifs", "virtiofs"]) {
+      expect(storageDiagnosis({ ...timing, storage_fs })).toEqual({
+        percent: "50.0",
+        warn: true,
+      });
+      expect(
+        storageDiagnosis({ ...timing, storage_fs, fsync_ms: 39 }).warn,
+      ).toBe(false);
+    }
+    for (const storage_fs of [null, "ext4", "xfs", "zfs"]) {
+      expect(storageDiagnosis({ ...timing, storage_fs }).warn).toBe(false);
+    }
+    expect(storageDiagnosis({ ...timing, net_transfer_ms: 0 })).toBeNull();
+    expect(storageDiagnosis({ ...timing, fsync_ms: null })).toBeNull();
+    expect(
+      storageDiagnosis({
+        storage_fs: "9p",
+        ms_upload: 100,
+        ingest_write_ms: 1,
+        fsync_ms: 64,
+      }).warn,
+    ).toBe(true);
+    expect(storageDiagnosis()).toBeNull();
+  });
   it("milliseconds read in the unit that fits", () => {
     expect(msText(0)).toBe("0 ms");
     expect(msText(850)).toBe("850 ms");
@@ -1334,5 +1386,72 @@ describe("run figures", () => {
     expect(scrubCoverage({ blocks_total: 0, checked_30d: 0 })).toBeNull();
     expect(scrubCoverage({ blocks_total: 200, checked_30d: 50 })).toBe(0.25);
     expect(scrubCoverage({ blocks_total: 2, checked_30d: 3 })).toBe(1);
+  });
+});
+
+describe("storage v2", () => {
+  it("preserves native defaults and bounds the encrypted staging window", () => {
+    const o = storageOptions();
+    expect(o.capture.cache_mib).toBe(512);
+    expect(protectionBody(o)).not.toHaveProperty("capture");
+    o.capture.cache_mib = 7;
+    expect(() => protectionBody(o)).toThrow(/cache/);
+    o.capture.cache_mib = 16;
+    expect(protectionBody(o).capture.cache_mib).toBe(16);
+  });
+  it("does not apply file exclusions to a disk or use raw ciphertext for files", () => {
+    const o = storageOptions({
+      capture: {
+        mode: "files",
+        include: ["docs/**"],
+        exclude: ["*.tmp"],
+        encryption: "raw_encrypted",
+      },
+    });
+    expect(() => protectionBody(o)).toThrow(/path/);
+    o.capture.source = "/srv";
+    expect(protectionBody(o).capture).toMatchObject({
+      encryption: "logical",
+      include: ["docs/**"],
+    });
+    o.capture.mode = "disk";
+    expect(protectionBody(o).capture.exclude).toEqual([]);
+  });
+  it("defaults to site escrow, requires global consent and never echoes credentials", () => {
+    const opts = storageOptions({ passphrase: "hidden", accept_global: true });
+    expect(opts).toMatchObject({
+      mode: "escrow",
+      dedup_scope: "site",
+      sync_mode: "checkpoint_batch",
+    });
+    expect(opts).not.toHaveProperty("passphrase");
+    expect(opts).not.toHaveProperty("accept_global");
+    opts.dedup_scope = "global";
+    expect(() => protectionBody(opts, null, false, false)).toThrow(
+      /cross-tenant/,
+    );
+    const saved = protectionBody(opts, null, false, true, "unused credential");
+    expect(saved.accept_global).toBe(true);
+    expect(saved).not.toHaveProperty("passphrase");
+  });
+  it("requires a fresh secret on rotation and a real compliance period", () => {
+    const opts = storageOptions({ mode: "zk" });
+    expect(() => protectionBody(opts, "zk", true, false)).toThrow(/16/);
+    expect(
+      protectionBody(opts, "zk", false, false, "never send"),
+    ).not.toHaveProperty("passphrase");
+    expect(
+      protectionBody(opts, null, false, false, "long enough passphrase")
+        .passphrase,
+    ).toBe("long enough passphrase");
+    opts.lock_mode = "compliance";
+    expect(() => protectionBody(opts, "zk", false, false)).toThrow(/retention/);
+  });
+  it("isolates job edits from the policy", () => {
+    const policy = { throttle: { rules: [{ days: [1], kbps: 128 }] } };
+    const limits = backupLimits(policy);
+    limits.throttle.rules[0].days.push(2);
+    expect(policy.throttle.rules[0].days).toEqual([1]);
+    expect(limits.upload_mib).toBe(0);
   });
 });

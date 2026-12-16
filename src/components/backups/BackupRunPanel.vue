@@ -6,6 +6,8 @@ import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useQuasar } from "quasar";
 import { useStore } from "vuex";
 import { endpoint } from "@/api/http";
+import BackupLimits from "./BackupLimits.vue";
+import { backupLimits } from "./backups";
 import { serverErrors } from "@/components/vault/stepUp";
 import { durationText, fmtBytes, NO_VALUE } from "@/utils/format";
 import { notifyError, notifySuccess } from "@/utils/notify";
@@ -20,6 +22,7 @@ import {
   runStatus,
   runThroughput,
   stageTimes,
+  storageDiagnosis,
   warningText,
 } from "./backups";
 
@@ -41,12 +44,42 @@ const STEPS = {
   verify: "Verify",
   cleanup: "Cleanup",
 };
-const PAUSES = { network: "network lost", battery: "on battery" };
+const PAUSES = {
+  network: "network lost",
+  battery: "on battery",
+  manual: "operator request",
+};
 
 const detail = ref(props.run);
 const log = ref({ lines: [], next: 0 });
 const error = ref("");
 const cancelling = ref(false);
+const limits = ref(null),
+  adjusting = ref(false);
+async function control(body) {
+  const id = detail.value.id;
+  adjusting.value = true;
+  try {
+    const result = await api.post(
+      `/agents/${props.agentId}/runs/${id}/control/`,
+      body,
+      { silent: true },
+    );
+    if (detail.value.id !== id) return;
+    detail.value = {
+      ...detail.value,
+      paused_by_user: result.paused,
+      limits: result.limits,
+    };
+    limits.value = null;
+    notifySuccess("Changes apply at the next agent report");
+    poll();
+  } catch (e) {
+    notifyError(serverErrors(e).message);
+  } finally {
+    adjusting.value = false;
+  }
+}
 let timer = null,
   current = props.run.id,
   inFlight = false,
@@ -54,10 +87,12 @@ let timer = null,
 
 const counters = computed(() => detail.value.counters ?? {});
 const progress = computed(() => runProgress(counters.value));
-const permille = (v) => (v ? `${(v / 10).toFixed(1)} %` : NO_VALUE);
+const permille = (v) =>
+  Number.isFinite(v) ? `${(v / 10).toFixed(1)} %` : NO_VALUE;
 // recomputed with each poll's answer; a running run counts up to now
 const throughput = computed(() => runThroughput(detail.value));
 const perSecond = (v) => (v === undefined ? NO_VALUE : `${fmtBytes(v)}/s`);
+const storage = computed(() => storageDiagnosis(counters.value));
 const stages = computed(() => stageTimes(counters.value));
 
 // one request at a time; a cancel, a new run or a timer during a request
@@ -100,6 +135,7 @@ watch(
   () => props.run.id,
   (id) => {
     current = id;
+    limits.value = null;
     detail.value = props.run;
     log.value = { lines: [], next: 0 };
     poll();
@@ -159,6 +195,52 @@ function confirmCancel() {
         >Paused, {{ PAUSES[detail.pause_reason] ?? detail.pause_reason }}</span
       >
       <q-space />
+      <template
+        v-if="
+          canManage &&
+          runActive(detail) &&
+          detail.limits &&
+          detail.step !== 'verify' &&
+          !detail.cancel_requested
+        "
+      >
+        <q-btn
+          flat
+          dense
+          no-caps
+          :icon="detail.paused_by_user ? 'play_arrow' : 'pause'"
+          :label="detail.paused_by_user ? 'Resume' : 'Pause'"
+          :loading="adjusting"
+          @click="control({ paused: !detail.paused_by_user })"
+        />
+        <q-btn
+          flat
+          dense
+          no-caps
+          icon="tune"
+          label="Run limits"
+          @click="limits = backupLimits(detail.limits)"
+        />
+        <q-dialog :model-value="!!limits" @hide="limits = null">
+          <q-card
+            v-if="limits"
+            class="q-pa-md"
+            style="width: 560px; max-width: 95vw"
+          >
+            <h4 class="rmm-label">Limits for this run</h4>
+            <BackupLimits v-model="limits" />
+            <q-card-actions align="right">
+              <q-btn flat no-caps v-close-popup label="Cancel" />
+              <q-btn
+                no-caps
+                color="primary"
+                label="Apply"
+                :loading="adjusting"
+                @click="control({ limits })"
+              /> </q-card-actions
+          ></q-card>
+        </q-dialog>
+      </template>
       <q-btn
         v-if="canManage && runActive(detail)"
         flat
@@ -194,14 +276,21 @@ function confirmCancel() {
         ></span
       >
       <span>Sent {{ fmtBytes(counters.bytes_sent) }}</span>
+      <span v-if="counters.bytes_transferred != null"
+        >New block payload {{ fmtBytes(counters.bytes_transferred) }}</span
+      >
       <span
         >Rate
         {{ counters.rate ? `${fmtBytes(counters.rate)}/s` : NO_VALUE }}</span
       >
       <span>Remaining {{ durationText(counters.eta) }}</span>
       <span
-        >Blocks {{ counters.blocks_new ?? 0 }} new of
-        {{ counters.blocks_read ?? 0 }}</span
+        >Blocks
+        {{ counters.blocks_written ?? counters.blocks_new ?? NO_VALUE }} new of
+        {{ counters.blocks_read ?? NO_VALUE }} read
+        <template v-if="counters.blocks_deduped != null">
+          · {{ counters.blocks_deduped }} reused</template
+        ></span
       >
       <span>Deduplicated {{ permille(counters.dedup_permille) }}</span>
       <span
@@ -217,10 +306,65 @@ function confirmCancel() {
         {{ counters.streams ?? 0 }}</span
       >
     </div>
+    <section
+      v-if="counters.snapshot_engine"
+      class="q-mt-md"
+      aria-label="Snapshot details"
+    >
+      <div class="text-weight-medium">Snapshot and change tracking</div>
+      <div class="backup-run__counters">
+        <span
+          >{{ counters.snapshot_engine }} ·
+          {{ msText(counters.snapshot_ms) }}</span
+        >
+        <span>Consistency {{ counters.app_consistency_status }}</span>
+        <span>CBT {{ counters.cbt_mode }}</span>
+        <span
+          >Unallocated blocks skipped
+          {{ counters.blocks_skipped_unallocated ?? NO_VALUE }}</span
+        >
+        <span v-if="counters.cache_peak_bytes != null"
+          >Peak staging budget {{ fmtBytes(counters.cache_peak_bytes) }}</span
+        >
+      </div>
+      <div
+        v-if="counters.cbt_fallback_reason"
+        class="q-mt-xs text-warning"
+        role="status"
+      >
+        Fallback · {{ counters.cbt_fallback_reason }}
+      </div>
+      <q-markup-table
+        v-if="counters.vss_writers?.length"
+        flat
+        dense
+        wrap-cells
+        class="q-mt-sm"
+      >
+        <thead>
+          <tr>
+            <th class="text-left">VSS writer</th>
+            <th>State</th>
+            <th>Error code</th>
+            <th>Scope</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="(writer, i) in counters.vss_writers" :key="i">
+            <td>{{ writer.name }}</td>
+            <td class="text-center">{{ writer.state }}</td>
+            <td class="text-center">{{ writer.error || NO_VALUE }}</td>
+            <td class="text-center">
+              {{ writer.included ? "Included" : "Ignored" }}
+            </td>
+          </tr>
+        </tbody>
+      </q-markup-table>
+    </section>
     <div v-if="stages.length" class="q-mt-xs" role="group" aria-label="Stages">
       <div class="text-caption rmm-muted">
-        Time per stage, added up over all workers and streams. They work at the
-        same time, so the sum is longer than the run.
+        Times are summed across workers and streams. Upload round trips include
+        storage writes and syncs. Stages can overlap.
       </div>
       <div class="backup-run__counters">
         <span v-for="stage in stages" :key="stage.key"
@@ -228,6 +372,26 @@ function confirmCancel() {
         >
       </div>
     </div>
+    <div v-if="'storage_fs' in counters" class="text-caption q-mt-xs">
+      Storage filesystem {{ counters.storage_fs || "unknown" }}
+      <template v-if="storage">
+        · write and fsync took {{ storage.percent }}% of upload time</template
+      >
+    </div>
+    <q-banner
+      v-if="storage?.warn"
+      class="bg-warning text-black q-mt-sm"
+      dense
+      rounded
+      role="status"
+    >
+      <template #avatar
+        ><q-icon name="warning_amber" aria-hidden="true"
+      /></template>
+      Slow storage on {{ counters.storage_fs }}. Writes and fsync account for at
+      least half the upload time. Check share latency and compare with local
+      storage.
+    </q-banner>
     <ul v-if="detail.warnings?.length" class="q-my-xs" aria-label="Warnings">
       <li v-for="(w, index) in detail.warnings" :key="index">
         <q-icon name="warning_amber" color="warning" aria-hidden="true" />

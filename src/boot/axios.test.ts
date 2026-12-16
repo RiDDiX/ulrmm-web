@@ -2,7 +2,11 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { loginFailureText, unreachableText } from "@/boot/axios";
+import {
+  loginFailureText,
+  unreachableText,
+  withoutRequest,
+} from "@/boot/axios";
 
 const API = "https://api.test";
 
@@ -123,5 +127,29 @@ describe("loginFailureText", () => {
     expect(await loginFailureText(new Error("Network Error"), "x")).toContain(
       `Cannot reach ${API}.`,
     );
+  });
+});
+
+it("drops signing payloads and recovery headers from rejected requests", () => {
+  const config = {
+    data: { credentials: { password: "private-payload" } },
+    headers: {
+      Authorization: "private-auth",
+      "X-Recovery-Token": "private-token",
+    },
+  };
+  const request = { config };
+  const response = { status: 403, data: { stepup: true }, config, request };
+  const result = withoutRequest({ config, request, response, cause: request });
+  expect(JSON.stringify(result)).not.toContain("private-");
+  expect(result.response).toMatchObject({
+    status: 403,
+    data: { stepup: true },
+  });
+  expect(
+    withoutRequest({ code: "ERR_CANCELED", __CANCEL__: true }),
+  ).toMatchObject({
+    code: "ERR_CANCELED",
+    __CANCEL__: true,
   });
 });

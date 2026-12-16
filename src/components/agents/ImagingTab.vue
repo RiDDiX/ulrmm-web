@@ -12,6 +12,9 @@ import BackupConfigFields from "@/components/backups/BackupConfigFields.vue";
 import BackupLayoutSummary from "@/components/backups/BackupLayoutSummary.vue";
 import BackupPolicyDialog from "@/components/backups/BackupPolicyDialog.vue";
 import BackupReadiness from "@/components/backups/BackupReadiness.vue";
+import { useStore } from "vuex";
+import BackupRecovery from "@/components/backups/BackupRecovery.vue";
+import BackupStorage from "@/components/backups/BackupStorage.vue";
 import BackupRunPanel from "@/components/backups/BackupRunPanel.vue";
 import {
   HOLD_CAUSE,
@@ -48,6 +51,7 @@ import { fmtBytes } from "@/utils/format";
 import { notifyInfo, notifySuccess } from "@/utils/notify";
 
 const $q = useQuasar();
+const store = useStore();
 const api = endpoint("/imaging/agents");
 const imaging = endpoint("/imaging");
 const info = ref(null),
@@ -292,6 +296,50 @@ const protect = (image, value) =>
 // a 409 means the change moved or was decided meanwhile: show it again;
 // confirming a change of hooks or one that lowers retention needs the
 // step-up, whose reason stays shown with this change
+function synthetic(image) {
+  $q.dialog({
+    title: "Create synthetic full?",
+    message:
+      "Create a new point using the verified blocks of this backup. Its retention period may be extended.",
+    cancel: true,
+  }).onOk(() =>
+    action(
+      (id, current) =>
+        stepUpCall($q, (config) =>
+          current()
+            ? api.post(`/${id}/images/${image.id}/synthetic/`, {}, config)
+            : null,
+        ),
+      () => notifySuccess("Synthetic full created"),
+      image,
+    ),
+  );
+}
+function releaseLock(image) {
+  $q.dialog({
+    title: "Release governance lock?",
+    message:
+      "This allows deletion before the retention period ends. The reason is recorded in the audit log.",
+    prompt: {
+      model: "",
+      type: "text",
+      isValid: (v) => !!v.trim() && v.length <= 255,
+    },
+    cancel: true,
+    ok: { label: "Release lock", color: "negative" },
+  }).onOk((reason) =>
+    action(
+      (id, current) =>
+        stepUpCall($q, (config) =>
+          current()
+            ? imaging.post(`/locks/${image.id}/release/`, { reason }, config)
+            : null,
+        ),
+      () => notifySuccess("Governance lock released"),
+      image,
+    ),
+  );
+}
 function decideHold(choice) {
   const { id, proposed_hash } = info.value.hold;
   return action(
@@ -883,6 +931,18 @@ function acknowledge(image) {
               caption
               >{{ fileCheckText(row.native.file_check) }}</q-item-label
             >
+            <q-item-label v-if="row.storage_v2" caption>
+              AES-256-GCM ·
+              {{
+                row.storage_v2.mode === "zk"
+                  ? "Zero knowledge"
+                  : "Central escrow"
+              }}
+              · {{ row.storage_v2.dedup_scope }} deduplication
+              <template v-if="pointMarks(row).locked">
+                · {{ row.storage_v2.lock_mode }} lock</template
+              >
+            </q-item-label>
             <q-item-label v-if="pointMarks(row).locked" caption>
               <q-icon name="lock" size="14px" aria-hidden="true" />
               Locked until {{ formatDate(row.locked_until) }}: it cannot be
@@ -918,6 +978,44 @@ function acknowledge(image) {
             </q-expansion-item>
           </q-item-section>
           <q-item-section side>
+            <BackupRecovery
+              v-if="store.state.is_superuser && row.status === 'verified'"
+              :key="row.id"
+              :row="row"
+              :source="selectedAgent"
+            />
+            <BackupStorage
+              v-if="row.storage_v2?.mode === 'zk'"
+              kind="point"
+              :row="row"
+            />
+            <q-btn
+              v-if="
+                store.state.is_superuser &&
+                pointMarks(row).locked &&
+                row.storage_v2?.lock_mode === 'governance'
+              "
+              dense
+              no-caps
+              flat
+              label="Release lock"
+              :disable="busy || !!error"
+              @click="releaseLock(row)"
+            />
+            <q-btn
+              v-if="
+                info.can_manage &&
+                row.native?.method &&
+                row.status === 'verified'
+              "
+              flat
+              dense
+              no-caps
+              icon="library_add"
+              label="Synthetic full"
+              :disable="busy || !!error"
+              @click="synthetic(row)"
+            />
             <q-toggle
               v-if="info.can_manage && row.status === 'verified'"
               :model-value="!!row.protected"

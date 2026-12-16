@@ -2,6 +2,7 @@
 <!-- SPDX-License-Identifier: FSL-1.1-ALv2 -->
 
 <script setup>
+import BackupStorage from "./BackupStorage.vue";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useQuasar } from "quasar";
 import { fetchAgents } from "@/api/agents";
@@ -283,6 +284,12 @@ async function save() {
       <h3 class="text-h6">
         {{ current ? `Backup policy ${current.name}` : "New backup policy" }}
       </h3>
+      <BackupStorage
+        v-if="current"
+        :key="current.id"
+        kind="policies"
+        :row="current"
+      />
       <q-form class="q-gutter-sm" @submit="save">
         <q-select
           v-if="agentId"

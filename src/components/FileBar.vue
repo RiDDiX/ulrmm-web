@@ -249,6 +249,7 @@ import NetworkDevicesManager from "./netmon/NetworkDevicesManager.vue";
 import SitesForm from "@/components/clients/SitesForm.vue";
 import AuditManager from "./logs/AuditManager.vue";
 import PermissionsManager from "@/components/accounts/PermissionsManager.vue";
+import SigningManager from "./backups/SigningManager.vue";
 import PackagesManager from "./packages/PackagesManager.vue";
 import DialogWrapper from "@/components/ui/DialogWrapper.vue";
 import ClientsManager from "./clients/ClientsManager.vue";
@@ -693,6 +694,13 @@ const menuEntries = {
       label: "Global Settings",
       caption: "Configure server-wide defaults",
       run: flag(showEditCoreSettingsModal),
+    },
+    {
+      icon: "verified_user",
+      label: "Code & Driver Signing",
+      caption: "Signing providers, host trust and staged driver rollouts",
+      hidden: () => !store.state.is_superuser,
+      run: opener(SigningManager),
     },
     {
       icon: "engineering",
