@@ -1,5 +1,9 @@
 # Web interface changelog
 
+## 3.16.12.2026 (2026-12-16)
+
+- Software, Windows: the uninstall dialog suggests the quiet uninstall command of a program when it has one, else the normal one, both as they are in the registry. `/qn` and `/norestart` for MSI packages are now added by the agent (agent 2.16.12.2026 or later)
+
 ## 2.16.12.2026 (2026-12-16)
 
 - Devices: **Remote Control** asks for the connection instead of starting MeshCentral at once: Mesh, RustDesk when the client is installed on the device, or VNC. It is in every row of the device list, in the side panel and on the device page
