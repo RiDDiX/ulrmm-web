@@ -1,5 +1,14 @@
 # Web interface changelog
 
+## 1.16.12.2026 (2026-12-16)
+
+- Backups: **Recovery** for a verified point: browse and search files, download, push to a device, export a disk, test boot and recovery media. Downloads and exports run as jobs with status, expiry and **Delete export**
+- Backups: unlocking a key shows the time left and can be extended
+- Backups: encryption, deduplication range and retention locks for targets and policies, and capture of a disk, a partition or selected files
+- Backups: the run panel shows more stage times and warns when writing to a network or virtual file system takes at least half of the time
+- Backups: a running backup can be paused and resumed, and its upload, CPU and priority limits changed (agent 1.16.12.2026 or later)
+- Settings: **Code & Driver Signing** with providers, host trust, signatures and driver rollouts with totals per wave
+
 ## 2.14.12.2026 (2026-12-14)
 
 - No changes here; version kept in step with the other components
