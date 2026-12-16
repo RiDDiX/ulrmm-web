@@ -9,7 +9,7 @@
       :site="identity.site"
       :status="identity.status"
       :power-event="identity.power"
-      tool="Remote Background"
+      tool="Remote Tools"
     />
     <q-tabs
       v-model="tab"
@@ -213,7 +213,7 @@ async function loadIdentity() {
       power: data,
     };
     useMeta({
-      title: `${hostname} - ${data.client} - ${data.site} | Remote Background`,
+      title: `${hostname} - ${data.client} - ${data.site} | Remote Tools`,
     });
   } catch (e) {
     console.error(e);

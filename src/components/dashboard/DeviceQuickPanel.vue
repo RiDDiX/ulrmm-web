@@ -43,48 +43,20 @@
     </div>
 
     <div class="quick-panel__actions">
-      <q-btn
-        unelevated
-        no-caps
-        color="primary"
-        icon="desktop_windows"
-        label="Remote control"
-        class="full-width"
-        @click="runTakeControl(agent.agent_id)"
-      >
+      <AgentRemoteActions :agent="agent" />
+      <div>
+        <q-btn
+          outline
+          no-caps
+          icon="code"
+          label="Run script"
+          class="full-width"
+          :disable="offline"
+          @click="showRunScript"
+        />
         <q-tooltip>{{
-          offline ? meshOfflineWarning : "Open a remote desktop session"
+          offline ? offlineReason : "Run a script on this device"
         }}</q-tooltip>
-      </q-btn>
-      <div class="quick-panel__actions-row">
-        <div>
-          <q-btn
-            outline
-            no-caps
-            icon="terminal"
-            label="Terminal"
-            class="full-width"
-            :disable="offline"
-            @click="runRemoteBackground(agent.agent_id, agent.plat)"
-          />
-          <q-tooltip>{{
-            offline ? offlineReason : "Open a remote terminal"
-          }}</q-tooltip>
-        </div>
-        <div>
-          <q-btn
-            outline
-            no-caps
-            icon="code"
-            label="Run script"
-            class="full-width"
-            :disable="offline"
-            @click="showRunScript"
-          />
-          <q-tooltip>{{
-            offline ? offlineReason : "Run a script on this device"
-          }}</q-tooltip>
-        </div>
       </div>
     </div>
 
@@ -262,13 +234,7 @@ import {
   DASHBOARD_REFRESH_INTERVAL,
   SILENT_REQUEST_CONFIG,
 } from "@/constants/constants";
-import {
-  fetchAgent,
-  fetchAgentHistory,
-  fetchAgentPerf,
-  runRemoteBackground,
-  runTakeControl,
-} from "@/api/agents";
+import { fetchAgent, fetchAgentHistory, fetchAgentPerf } from "@/api/agents";
 import {
   agentStatusLabel,
   agentStatusMeta,
@@ -276,11 +242,11 @@ import {
   platformMeta,
   relativeTime,
   usageLevel,
-  MESH_OFFLINE_WARNING,
 } from "@/utils/format";
 import { deviceName } from "@/utils/deviceName";
 import { historyActivityRow } from "@/utils/appupdates";
 import { statusTooltip as rowStatusTooltip } from "@/components/agentTableRows";
+import AgentRemoteActions from "@/components/agents/AgentRemoteActions.vue";
 import AgentActionMenu from "@/components/agents/AgentActionMenu.vue";
 import EmptyState from "@/components/ui/EmptyState.vue";
 import RunScript from "@/components/modals/agents/RunScript.vue";
@@ -295,7 +261,6 @@ defineEmits(["close"]);
 const $q = useQuasar();
 const store = useStore();
 const dashboardStore = useDashboardStore();
-const meshOfflineWarning = MESH_OFFLINE_WARNING;
 
 const tab = ref("overview");
 const menuOpen = ref(false);
@@ -646,6 +611,7 @@ onBeforeUnmount(() => {
 
 .quick-panel__actions {
   grid-area: actions;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .quick-panel__tabs {
@@ -681,7 +647,8 @@ onBeforeUnmount(() => {
 
 .quick-panel__scope {
   margin-top: 2px;
-  font-size: 13px;
+  overflow-wrap: anywhere;
+  font-size: var(--rmm-fs-sm);
 }
 
 .quick-panel__tools {
@@ -696,14 +663,22 @@ onBeforeUnmount(() => {
   padding: 16px 20px 4px;
 }
 
-.quick-panel__actions .q-btn {
+.quick-panel__actions :deep(.q-btn) {
   min-height: 40px;
+  padding: 4px 8px;
 }
 
-.quick-panel__actions-row {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
+.quick-panel__actions :deep(.remote-control) {
+  grid-column: 1 / -1;
+}
+
+@container (max-width: 355px) {
+  .quick-panel__actions :deep(.q-btn) {
+    font-size: var(--rmm-fs-sm);
+  }
+  .quick-panel__actions :deep(.q-icon.on-left) {
+    display: none;
+  }
 }
 
 .quick-panel__tabs {
@@ -883,7 +858,7 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 
-@container (min-width: 720px) {
+@container (min-width: 820px) {
   .quick-panel {
     grid-template-areas:
       "head actions tools"
@@ -899,17 +874,9 @@ onBeforeUnmount(() => {
     padding: 14px 8px 0 0;
   }
 
-  .quick-panel__actions .q-btn {
+  .quick-panel__actions :deep(.q-btn) {
     width: auto !important;
     white-space: nowrap;
-  }
-
-  .quick-panel__actions-row > div {
-    flex: 0 0 auto;
-  }
-
-  .quick-panel__actions-row {
-    display: contents;
   }
 
   .quick-panel__overview {

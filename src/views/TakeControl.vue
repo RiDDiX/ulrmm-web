@@ -9,7 +9,7 @@
       :site="identity.site"
       :status="status"
       :power-event="identity.power"
-      tool="Take Control"
+      tool="Remote Control"
     />
     <q-bar class="take-control-bar">
       <span class="take-control-bar__hint rmm-muted">Desktop not loading?</span>
@@ -147,7 +147,7 @@ async function loadMeshUrls() {
       power: data,
     };
     useMeta({
-      title: `${hostname} - ${data.client} - ${data.site} | Take Control`,
+      title: `${hostname} - ${data.client} - ${data.site} | Remote Control`,
     });
   } catch (e) {
     console.error(e);

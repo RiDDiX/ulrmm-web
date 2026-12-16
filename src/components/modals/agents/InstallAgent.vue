@@ -347,7 +347,7 @@ function announceDownload(scriptName) {
     bash: `Copy ${scriptName} to the endpoint and run it as root: sudo bash ./${scriptName}. The script removes itself after the install.`,
     freebsd: `Copy ${scriptName} to the device and run it as root (FreeBSD has no sudo by default): sh ./${scriptName}. The script removes itself after the install.${
       goarch.value === arch.GOARCH_ARM64
-        ? " ARM 64 bit devices get no Mesh agent, so Take Control is not available on them."
+        ? " ARM 64 bit devices get no Mesh agent, so Remote Control (Mesh) is not available on them."
         : ""
     }`,
     powershell: `Run ${scriptName} in an elevated PowerShell: powershell -ExecutionPolicy Bypass -File .\\${scriptName}.`,

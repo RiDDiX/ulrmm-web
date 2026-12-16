@@ -63,6 +63,7 @@ import {
 import { useAgentMenuActions } from "@/components/agents/useAgentMenuActions";
 import { useAgentMenuLists } from "@/components/agents/useAgentMenuLists";
 import { useRustDeskMenu } from "@/components/agents/useRustDeskMenu";
+import { REMOTE_TOOLS, remoteToolsHint } from "./remoteAccess";
 import AgentSubmenu from "@/components/agents/AgentSubmenu.vue";
 import GatedEntry from "@/components/agents/GatedEntry.vue";
 import MenuItemRow from "@/components/agents/MenuItemRow.vue";
@@ -226,7 +227,7 @@ const groups = computed(() => {
 
   const remote = [
     {
-      row: { icon: "computer", label: "Take control", ripple: true },
+      row: { icon: "computer", label: "Remote Control (Mesh)", ripple: true },
       gate: viaMesh("Remote desktop through MeshCentral in a new window"),
       pick: () => runTakeControl(props.agent.agent_id),
     },
@@ -254,10 +255,14 @@ const groups = computed(() => {
       },
     },
     {
-      row: { icon: "terminal", label: "Remote background", disable: down },
+      row: {
+        icon: REMOTE_TOOLS.icon,
+        label: REMOTE_TOOLS.label,
+        disable: down,
+      },
       gate: {
         ...needsAgent,
-        hint: "Terminal, files, services and processes without a desktop session",
+        hint: remoteToolsHint(agent.plat),
       },
       pick: () => runRemoteBackground(props.agent.agent_id, props.agent.plat),
     },

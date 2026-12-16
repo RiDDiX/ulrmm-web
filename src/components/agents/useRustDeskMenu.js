@@ -10,7 +10,7 @@ import {
   updateAgentRustDesk,
 } from "@/api/rustdesk";
 import { notifySuccess } from "@/utils/notify";
-import RustDeskConnect from "@/components/modals/agents/RustDeskConnect.vue";
+import { canConnectRustDesk, connectRustDesk } from "./remoteAccess";
 
 // The RustDesk submenu. The server reports what RustDesk can do on the
 // device; the rows only explain why an action is greyed out.
@@ -36,7 +36,7 @@ export function useRustDeskMenu(props, { title, isOffline, onlineTip }) {
   );
   const noConnect = computed(() => {
     if (unusable.value) return unusable.value;
-    return info.value.installed
+    return canConnectRustDesk(info.value)
       ? null
       : "RustDesk is not installed on this device - use Install or reconfigure";
   });
@@ -51,12 +51,7 @@ export function useRustDeskMenu(props, { title, isOffline, onlineTip }) {
   }
 
   function connect(justInstalled = false) {
-    const componentProps = {
-      agent: props.agent,
-      rustdesk: info.value,
-      justInstalled,
-    };
-    quasar.dialog({ component: RustDeskConnect, componentProps });
+    connectRustDesk(quasar, props.agent, info.value, justInstalled);
   }
 
   const ask = (options) =>

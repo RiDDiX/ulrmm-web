@@ -55,12 +55,15 @@
               {{ powerEvent?.label ?? statusMeta.label }}
               <q-tooltip>{{ statusTooltip }}</q-tooltip>
             </span>
-            <q-badge v-if="summary.maintenance_mode" color="warning">
+            <span
+              v-if="summary.maintenance_mode"
+              class="rmm-pill rmm-pill--warning"
+            >
               Maintenance
               <q-tooltip>
                 Maintenance mode is on — alerts from this agent are suppressed
               </q-tooltip>
-            </q-badge>
+            </span>
             <span v-if="appliance" class="rmm-pill rmm-pill--neutral">
               {{ appliance.name }}
               <q-tooltip
@@ -76,7 +79,11 @@
             <span v-if="deviceName(summary) !== summary.hostname">
               Hostname <span class="rmm-mono">{{ summary.hostname }}</span>
             </span>
-            <span>{{ summary.operating_system || "Unknown OS" }}</span>
+            <span class="device-hero__tag"
+              ><q-icon name="devices" />{{
+                summary.operating_system || "Unknown OS"
+              }}</span
+            >
             <span>
               Agent <span class="rmm-mono">v{{ summary.version }}</span>
             </span>
@@ -87,214 +94,6 @@
               }}</q-tooltip>
             </span>
           </div>
-
-          <!-- checks, reboot, patches, actions, notes, policy, RustDesk.
-               Notes are their own request; the rest is on the summary. -->
-          <div class="device-hero__strip">
-            <router-link
-              class="rmm-pill"
-              :class="checksStrip.class"
-              replace
-              :to="tabLink('checks')"
-            >
-              {{ checksStrip.text }}
-              <q-tooltip
-                >Check results for this device — click to open the Checks
-                tab</q-tooltip
-              >
-            </router-link>
-            <span
-              v-if="summary.tamper_alert"
-              class="rmm-pill rmm-pill--negative"
-            >
-              <q-icon name="gpp_maybe" size="14px" />
-              Tamper suspected
-              <q-tooltip max-width="320px"
-                >The agent stopped or went silent without a shutdown, update or
-                uninstall, flagged
-                {{ relativeTime(summary.tamper_alert.alert_time) }}. Check the
-                device and the Timeline tab.</q-tooltip
-              >
-            </span>
-            <span
-              v-if="summary.needs_reboot"
-              class="rmm-pill rmm-pill--warning"
-            >
-              Reboot pending
-              <q-tooltip
-                >The device reports that a restart is needed, usually to finish
-                updates</q-tooltip
-              >
-            </span>
-            <a
-              v-if="awakeUntil || summary.keep_awake_ac"
-              href="#"
-              role="button"
-              class="rmm-pill rmm-pill--neutral"
-              @click.prevent="showKeepAwake"
-              @keydown.space.prevent="showKeepAwake"
-            >
-              <q-icon name="coffee" size="14px" />
-              {{ awakeUntil ? `Awake until ${awakeUntil}` : "Awake on power" }}
-              <q-tooltip v-if="awakeUntil"
-                >Sleep is held off until then, lid closed or not — click to
-                change or turn off</q-tooltip
-              >
-              <q-tooltip v-else
-                >Never sleeps on AC power, lid closed or not. Click to
-                change</q-tooltip
-              >
-            </a>
-            <span
-              v-for="issue in healthIssues"
-              :key="issue"
-              class="rmm-pill rmm-pill--negative"
-            >
-              {{ issue }}
-              <q-tooltip
-                >From the agent's health report — see the Security and Hardware
-                health cards</q-tooltip
-              >
-            </span>
-            <span class="rmm-pill rmm-pill--neutral">
-              {{
-                summary.patches_last_installed
-                  ? `Patches last installed ${relativeTime(summary.patches_last_installed)}`
-                  : "Patches never installed"
-              }}
-              <router-link
-                class="rmm-link q-ml-xs"
-                replace
-                :to="tabLink('patches')"
-                >Open</router-link
-              >
-              <q-tooltip
-                >Last patch install run — Open shows the Patches tab</q-tooltip
-              >
-            </span>
-            <a
-              href="#"
-              role="button"
-              class="rmm-pill rmm-pill--neutral"
-              @click.prevent="showPendingActions"
-              @keydown.space.prevent="showPendingActions"
-            >
-              <q-icon name="pending_actions" size="14px" />
-              Pending actions<template v-if="pendingCount"
-                >: {{ pendingCount }}</template
-              >
-              <q-tooltip
-                >Show queued reboots, agent updates and installs for this
-                device</q-tooltip
-              >
-            </a>
-            <span v-if="notesCount" class="rmm-pill rmm-pill--info">
-              <router-link class="rmm-link" replace :to="tabLink('notes')"
-                >{{ notesCount }} note{{
-                  notesCount === 1 ? "" : "s"
-                }}</router-link
-              >
-              <q-tooltip>{{
-                latestNote
-                  ? `Latest note: ${latestNote}`
-                  : "Click to open the Notes tab"
-              }}</q-tooltip>
-            </span>
-            <span v-if="appUpdateCount" class="rmm-pill rmm-pill--info">
-              <router-link class="rmm-link" replace :to="appUpdatesLink"
-                >{{ appUpdateCount }} app update{{
-                  appUpdateCount === 1 ? "" : "s"
-                }}</router-link
-              >
-              <q-tooltip
-                >Outdated apps found on this device — click to open the
-                list</q-tooltip
-              >
-            </span>
-            <span
-              v-if="appliedPolicyNames.length"
-              class="rmm-pill rmm-pill--neutral"
-            >
-              Policy: {{ appliedPolicyNames.join(", ") }}
-              <a
-                href="#"
-                role="button"
-                class="rmm-link q-ml-xs"
-                @click.prevent="showAutomationManager"
-                @keydown.space.prevent="showAutomationManager"
-                >Open</a
-              >
-              <q-tooltip
-                >Automation policies that add checks and tasks here — Open shows
-                the Automation Manager</q-tooltip
-              >
-            </span>
-            <span
-              v-if="rustdesk?.installed"
-              class="rmm-pill"
-              :class="
-                rustdesk.update_available
-                  ? 'rmm-pill--warning'
-                  : 'rmm-pill--neutral'
-              "
-            >
-              <span>
-                RustDesk
-                <span class="rmm-mono">{{ rustdesk.rustdesk_id }}</span>
-                <template v-if="rustdesk.update_available">
-                  &middot; update available ({{ rustdesk.client_version }} →
-                  {{ rustdesk.latest_version }})
-                </template>
-                <q-tooltip v-if="rustdesk.update_available"
-                  >Update the client from Actions, RustDesk, Update
-                  client</q-tooltip
-                >
-                <q-tooltip v-else>RustDesk ID of this device</q-tooltip>
-              </span>
-              <q-btn
-                flat
-                round
-                dense
-                size="xs"
-                icon="content_copy"
-                aria-label="Copy RustDesk ID"
-                @click="copyOutput(rustdesk.rustdesk_id)"
-              >
-                <q-tooltip>Copy RustDesk ID</q-tooltip>
-              </q-btn>
-              <!-- agent can be offline -->
-              <q-btn
-                v-if="rustdesk.available && rustdesk.supported"
-                flat
-                round
-                dense
-                size="xs"
-                icon="cast_connected"
-                aria-label="Connect with RustDesk"
-                @click="connectRustDesk"
-              >
-                <q-tooltip>Open a RustDesk session to this device</q-tooltip>
-              </q-btn>
-            </span>
-            <span
-              v-if="summary.alert_template"
-              class="rmm-pill rmm-pill--neutral"
-            >
-              Alert template: {{ summary.alert_template.name }}
-              <a
-                href="#"
-                role="button"
-                class="rmm-link q-ml-xs"
-                @click.prevent="showAlertsManager"
-                @keydown.space.prevent="showAlertsManager"
-                >Open</a
-              >
-              <q-tooltip
-                >Decides who is notified and how — Open shows the Alerts
-                Manager</q-tooltip
-              >
-            </span>
-          </div>
         </div>
 
         <div class="device-hero__side">
@@ -303,6 +102,38 @@
             role="group"
             aria-label="Device actions"
           >
+            <AgentRemoteActions :agent="summary" :rustdesk="rustdesk" />
+            <div>
+              <q-btn
+                flat
+                no-caps
+                icon="code"
+                label="Run script"
+                class="device-hero__btn"
+                :disable="offline"
+                @click="showRunScript"
+              />
+              <q-tooltip v-if="offline">{{ offlineReason }}</q-tooltip>
+              <q-tooltip v-else
+                >Run one of your scripts on this device</q-tooltip
+              >
+            </div>
+            <div>
+              <q-btn-dropdown
+                flat
+                no-caps
+                label="Actions"
+                class="device-hero__btn"
+                no-route-dismiss
+                v-model="actionsOpen"
+              >
+                <AgentActionMenu :agent="summary" />
+              </q-btn-dropdown>
+              <q-tooltip v-if="!actionsOpen"
+                >Remote Tools, scripts, patches, power and agent
+                settings</q-tooltip
+              >
+            </div>
             <div class="device-hero__tools">
               <q-btn
                 flat
@@ -351,76 +182,6 @@
                 <q-tooltip>Open this device in a separate window</q-tooltip>
               </q-btn>
             </div>
-            <div>
-              <q-btn
-                outline
-                dense
-                no-caps
-                icon="terminal"
-                label="Terminal"
-                class="device-hero__btn"
-                :disable="offline"
-                @click="runRemoteBackground(summary.agent_id, summary.plat)"
-              />
-              <q-tooltip v-if="offline">{{ offlineReason }}</q-tooltip>
-              <q-tooltip v-else
-                >Terminal, files, services and processes in a new
-                window</q-tooltip
-              >
-            </div>
-            <div>
-              <q-btn
-                outline
-                dense
-                no-caps
-                icon="code"
-                label="Run script"
-                class="device-hero__btn"
-                :disable="offline"
-                @click="showRunScript"
-              />
-              <q-tooltip v-if="offline">{{ offlineReason }}</q-tooltip>
-              <q-tooltip v-else
-                >Run one of your scripts on this device</q-tooltip
-              >
-            </div>
-            <div>
-              <q-btn-dropdown
-                outline
-                dense
-                no-caps
-                label="Actions"
-                class="device-hero__btn"
-                no-route-dismiss
-                v-model="actionsOpen"
-              >
-                <AgentActionMenu :agent="summary" />
-              </q-btn-dropdown>
-              <q-tooltip v-if="!actionsOpen"
-                >Remote tools, scripts, patches, power and agent
-                settings</q-tooltip
-              >
-            </div>
-            <!-- MeshCentral-routed, works without the RMM agent -->
-            <div>
-              <q-btn
-                unelevated
-                dense
-                no-caps
-                color="primary"
-                icon="computer"
-                label="Remote control"
-                class="device-hero__btn device-hero__primary"
-                @click="runTakeControl(selectedAgent)"
-              />
-              <q-tooltip v-if="summary.status !== 'online'">{{
-                meshOfflineWarning
-              }}</q-tooltip>
-              <q-tooltip v-else
-                >Open a remote desktop session through MeshCentral in a new
-                window</q-tooltip
-              >
-            </div>
           </div>
 
           <div class="device-hero__kpis" aria-label="Key figures">
@@ -440,15 +201,208 @@
           </div>
         </div>
       </div>
+      <!-- checks, reboot, patches, actions, notes, policy, RustDesk.
+               Notes are their own request; the rest is on the summary. -->
+      <div class="device-hero__strip">
+        <router-link
+          class="rmm-pill"
+          :class="checksStrip.class"
+          replace
+          :to="tabLink('checks')"
+        >
+          {{ checksStrip.text }}
+          <q-tooltip
+            >Check results for this device — click to open the Checks
+            tab</q-tooltip
+          >
+        </router-link>
+        <span v-if="summary.tamper_alert" class="rmm-pill rmm-pill--negative">
+          <q-icon name="gpp_maybe" size="14px" />
+          Tamper suspected
+          <q-tooltip max-width="320px"
+            >The agent stopped or went silent without a shutdown, update or
+            uninstall, flagged
+            {{ relativeTime(summary.tamper_alert.alert_time) }}. Check the
+            device and the Timeline tab.</q-tooltip
+          >
+        </span>
+        <span v-if="summary.needs_reboot" class="rmm-pill rmm-pill--warning">
+          Reboot pending
+          <q-tooltip
+            >The device reports that a restart is needed, usually to finish
+            updates</q-tooltip
+          >
+        </span>
+        <a
+          v-if="awakeUntil || summary.keep_awake_ac"
+          href="#"
+          role="button"
+          class="rmm-pill rmm-pill--neutral"
+          @click.prevent="showKeepAwake"
+          @keydown.space.prevent="showKeepAwake"
+        >
+          <q-icon name="coffee" size="14px" />
+          {{ awakeUntil ? `Awake until ${awakeUntil}` : "Awake on power" }}
+          <q-tooltip v-if="awakeUntil"
+            >Sleep is held off until then, lid closed or not — click to change
+            or turn off</q-tooltip
+          >
+          <q-tooltip v-else
+            >Never sleeps on AC power, lid closed or not. Click to
+            change</q-tooltip
+          >
+        </a>
+        <span
+          v-for="issue in healthIssues"
+          :key="issue"
+          class="rmm-pill rmm-pill--negative"
+        >
+          {{ issue }}
+          <q-tooltip
+            >From the agent's health report — see the Security and Hardware
+            health cards</q-tooltip
+          >
+        </span>
+        <span class="rmm-pill rmm-pill--neutral">
+          {{
+            summary.patches_last_installed
+              ? `Patches last installed ${relativeTime(summary.patches_last_installed)}`
+              : "Patches never installed"
+          }}
+          <router-link class="rmm-link q-ml-xs" replace :to="tabLink('patches')"
+            >Open</router-link
+          >
+          <q-tooltip
+            >Last patch install run — Open shows the Patches tab</q-tooltip
+          >
+        </span>
+        <a
+          href="#"
+          role="button"
+          class="rmm-pill rmm-pill--neutral"
+          @click.prevent="showPendingActions"
+          @keydown.space.prevent="showPendingActions"
+        >
+          <q-icon name="pending_actions" size="14px" />
+          Pending actions<template v-if="pendingCount"
+            >: {{ pendingCount }}</template
+          >
+          <q-tooltip
+            >Show queued reboots, agent updates and installs for this
+            device</q-tooltip
+          >
+        </a>
+        <span v-if="notesCount" class="rmm-pill rmm-pill--info">
+          <router-link class="rmm-link" replace :to="tabLink('notes')"
+            >{{ notesCount }} note{{ notesCount === 1 ? "" : "s" }}</router-link
+          >
+          <q-tooltip>{{
+            latestNote
+              ? `Latest note: ${latestNote}`
+              : "Click to open the Notes tab"
+          }}</q-tooltip>
+        </span>
+        <span v-if="appUpdateCount" class="rmm-pill rmm-pill--info">
+          <router-link class="rmm-link" replace :to="appUpdatesLink"
+            >{{ appUpdateCount }} app update{{
+              appUpdateCount === 1 ? "" : "s"
+            }}</router-link
+          >
+          <q-tooltip
+            >Outdated apps found on this device — click to open the
+            list</q-tooltip
+          >
+        </span>
+        <span
+          v-if="appliedPolicyNames.length"
+          class="rmm-pill rmm-pill--neutral"
+        >
+          Policy: {{ appliedPolicyNames.join(", ") }}
+          <a
+            href="#"
+            role="button"
+            class="rmm-link q-ml-xs"
+            @click.prevent="showAutomationManager"
+            @keydown.space.prevent="showAutomationManager"
+            >Open</a
+          >
+          <q-tooltip
+            >Automation policies that add checks and tasks here — Open shows the
+            Automation Manager</q-tooltip
+          >
+        </span>
+        <span
+          v-if="rustdesk?.installed"
+          class="rmm-pill"
+          :class="
+            rustdesk.update_available
+              ? 'rmm-pill--warning'
+              : 'rmm-pill--neutral'
+          "
+        >
+          <span>
+            RustDesk
+            <span class="rmm-mono">{{ rustdesk.rustdesk_id }}</span>
+            <template v-if="rustdesk.update_available">
+              &middot; update available ({{ rustdesk.client_version }} →
+              {{ rustdesk.latest_version }})
+            </template>
+            <q-tooltip v-if="rustdesk.update_available"
+              >Update the client from Actions, RustDesk, Update
+              client</q-tooltip
+            >
+            <q-tooltip v-else>RustDesk ID of this device</q-tooltip>
+          </span>
+          <q-btn
+            flat
+            round
+            dense
+            size="xs"
+            icon="content_copy"
+            aria-label="Copy RustDesk ID"
+            @click="copyOutput(rustdesk.rustdesk_id)"
+          >
+            <q-tooltip>Copy RustDesk ID</q-tooltip>
+          </q-btn>
+          <!-- agent can be offline -->
+          <q-btn
+            v-if="canConnectRustDesk(rustdesk)"
+            flat
+            round
+            dense
+            size="xs"
+            icon="cast_connected"
+            aria-label="Connect with RustDesk"
+            @click="connectRustDesk"
+          >
+            <q-tooltip>Open a RustDesk session to this device</q-tooltip>
+          </q-btn>
+        </span>
+        <span v-if="summary.alert_template" class="rmm-pill rmm-pill--neutral">
+          Alert template: {{ summary.alert_template.name }}
+          <a
+            href="#"
+            role="button"
+            class="rmm-link q-ml-xs"
+            @click.prevent="showAlertsManager"
+            @keydown.space.prevent="showAlertsManager"
+            >Open</a
+          >
+          <q-tooltip
+            >Decides who is notified and how — Open shows the Alerts
+            Manager</q-tooltip
+          >
+        </span>
+      </div>
       <q-inner-loading :showing="loading" color="primary" />
     </header>
 
     <SubTableTabs>
       <template #overview>
-        <div class="device-overview q-pa-sm">
+        <div class="device-overview">
           <div
             v-if="patchOperations.length"
-            class="row q-gutter-xs q-mb-sm"
+            class="row q-gutter-xs"
             role="status"
           >
             <router-link
@@ -466,8 +420,8 @@
               Patch {{ operation.kind }} {{ operation.state }}
             </router-link>
           </div>
-          <div class="row q-col-gutter-sm q-mt-none">
-            <div class="col-12 col-sm-6 col-md-4">
+          <div class="overview-grid">
+            <div>
               <PerformanceCard
                 title="CPU"
                 :value="perf?.cpu_percent ?? null"
@@ -482,7 +436,7 @@
                 @retry="loadPerf"
               />
             </div>
-            <div class="col-12 col-sm-6 col-md-4">
+            <div>
               <PerformanceCard
                 title="Memory"
                 :value="perf?.mem_percent ?? null"
@@ -497,10 +451,12 @@
                 @retry="loadPerf"
               />
             </div>
-            <div class="col-12 col-sm-6 col-md-4">
+            <div>
               <q-card flat class="rmm-card summary-disks">
                 <div class="rmm-card__header">
-                  <div class="rmm-card__title">Disks</div>
+                  <h3 class="rmm-card__title">
+                    <q-icon name="storage" /> Disks
+                  </h3>
                   <span v-if="disks.length" class="rmm-muted rmm-num">{{
                     disks.length
                   }}</span>
@@ -539,13 +495,17 @@
             </div>
           </div>
 
-          <div class="row q-col-gutter-sm q-mt-none">
-            <div class="col-12 col-sm-6 col-md-4">
+          <div class="overview-grid">
+            <div>
               <q-card flat class="rmm-card detail-card">
                 <div class="rmm-card__header">
-                  <div class="rmm-card__title">Hardware</div>
+                  <h3 class="rmm-card__title">
+                    <q-icon name="memory" /> Hardware &amp; OS
+                  </h3>
                 </div>
                 <div class="rmm-card__body rmm-kv">
+                  <span>Operating system</span
+                  ><span>{{ summary.operating_system || "Unknown OS" }}</span>
                   <span>Make / model</span
                   ><span>{{ summary.make_model || "—" }}</span> <span>CPU</span
                   ><span>{{ cpu }}</span>
@@ -571,10 +531,10 @@
               </q-card>
             </div>
 
-            <div class="col-12 col-sm-6 col-md-4">
+            <div>
               <q-card flat class="rmm-card detail-card">
                 <div class="rmm-card__header">
-                  <div class="rmm-card__title">Network</div>
+                  <h3 class="rmm-card__title"><q-icon name="lan" /> Network</h3>
                 </div>
                 <div class="rmm-card__body rmm-kv">
                   <span>Public IP</span
@@ -606,6 +566,41 @@
               </q-card>
             </div>
 
+            <div>
+              <q-card flat class="rmm-card detail-card">
+                <div class="rmm-card__header">
+                  <h3 class="rmm-card__title">
+                    <q-icon name="dns" /> System &amp; agent
+                  </h3>
+                </div>
+                <div class="rmm-card__body rmm-kv">
+                  <span>Agent version</span
+                  ><span class="rmm-mono">v{{ summary.version }}</span>
+                  <span>Last seen</span
+                  ><span>{{
+                    store.getters.formatDate(summary.last_seen)
+                  }}</span>
+                  <span>Boot time</span><span>{{ bootTime }}</span>
+                  <span>Uptime</span><span>{{ uptime }}</span>
+                  <span>Logged in user</span
+                  ><span>
+                    <template v-if="loggedInUser.active">{{
+                      loggedInUser.name
+                    }}</template>
+                    <template v-else-if="loggedInUser.name">
+                      Nobody logged in
+                      <span class="rmm-muted"
+                        >(last: {{ loggedInUser.name }})</span
+                      >
+                    </template>
+                    <template v-else>Nobody logged in</template>
+                  </span>
+                  <span>Timezone</span>
+                  <span>{{ summary.timezone || "—" }}</span>
+                </div>
+              </q-card>
+            </div>
+
             <NetworkCard
               :info="summary.network_info"
               :agent-id="summary.agent_id"
@@ -629,37 +624,12 @@
               @show="showPendingActions"
             />
 
-            <div class="col-12 col-sm-6 col-md-4">
+            <div>
               <q-card flat class="rmm-card detail-card">
                 <div class="rmm-card__header">
-                  <div class="rmm-card__title">System</div>
-                </div>
-                <div class="rmm-card__body rmm-kv">
-                  <span>Boot time</span><span>{{ bootTime }}</span>
-                  <span>Uptime</span><span>{{ uptime }}</span>
-                  <span>Logged in user</span
-                  ><span>
-                    <template v-if="loggedInUser.active">{{
-                      loggedInUser.name
-                    }}</template>
-                    <template v-else-if="loggedInUser.name">
-                      Nobody logged in
-                      <span class="rmm-muted"
-                        >(last: {{ loggedInUser.name }})</span
-                      >
-                    </template>
-                    <template v-else>Nobody logged in</template>
-                  </span>
-                  <span>Timezone</span>
-                  <span>{{ summary.timezone || "—" }}</span>
-                </div>
-              </q-card>
-            </div>
-
-            <div class="col-12 col-sm-6 col-md-4">
-              <q-card flat class="rmm-card detail-card">
-                <div class="rmm-card__header">
-                  <div class="rmm-card__title">Checks status</div>
+                  <h3 class="rmm-card__title">
+                    <q-icon name="fact_check" /> Checks status
+                  </h3>
                   <HelpTip
                     text="Latest result of each check; warning and info are failing checks of lower severity, pending checks have no result yet"
                   />
@@ -714,7 +684,7 @@
               </q-card>
             </div>
 
-            <div v-if="customFields.length" class="col-12 col-sm-6 col-md-4">
+            <div v-if="customFields.length">
               <q-card flat class="rmm-card detail-card">
                 <div class="rmm-card__header">
                   <div class="rmm-card__title">Custom fields</div>
@@ -732,8 +702,8 @@
             </div>
           </div>
 
-          <div class="row q-col-gutter-sm q-mt-none">
-            <div v-if="stateMissing" class="col-12 col-sm-6 col-md-4">
+          <div class="overview-grid overview-grid--wide">
+            <div v-if="stateMissing">
               <q-card flat class="rmm-card detail-card">
                 <div class="rmm-card__header">
                   <div class="rmm-card__title">
@@ -847,8 +817,6 @@ import {
   fetchAgent,
   fetchAgentNotes,
   fetchAgentPerf,
-  runTakeControl,
-  runRemoteBackground,
   refreshAgentWMI,
 } from "@/api/agents";
 import { normalizeAppUpdates, pendingRows } from "@/utils/appupdates";
@@ -868,7 +836,6 @@ import {
   relativeTime,
   uptimeText,
   usageLevel,
-  MESH_OFFLINE_WARNING,
 } from "@/utils/format";
 import AgentActionMenu from "@/components/agents/AgentActionMenu.vue";
 import KeepAwake from "@/components/modals/agents/KeepAwake.vue";
@@ -897,7 +864,11 @@ import PendingActions from "@/components/logs/PendingActions.vue";
 import AutomationManager from "@/components/automation/AutomationManager.vue";
 import AlertsManager from "@/components/AlertsManager.vue";
 import RunScript from "@/components/modals/agents/RunScript.vue";
-import RustDeskConnect from "@/components/modals/agents/RustDeskConnect.vue";
+import AgentRemoteActions from "./AgentRemoteActions.vue";
+import {
+  canConnectRustDesk,
+  connectRustDesk as openRustDesk,
+} from "./remoteAccess";
 
 // key -> where a policy in applied_policies (agents/serializers.py
 // get_applied_policies) was picked up from; several can apply at once, the
@@ -913,6 +884,7 @@ export default {
   name: "SummaryTab",
   components: {
     AgentActionMenu,
+    AgentRemoteActions,
     PerformanceCard,
     HealthCards,
     ScheduleCard,
@@ -1002,7 +974,6 @@ export default {
     });
     const platformIcon = computed(() => platformMeta(summary.value.plat).icon);
     const appliance = computed(() => applianceOf(summary.value.wmi_detail));
-    const meshOfflineWarning = MESH_OFFLINE_WARNING;
     const offline = computed(() => summary.value?.status !== "online");
     const offlineReason = computed(
       () =>
@@ -1354,10 +1325,7 @@ export default {
     }
 
     function connectRustDesk() {
-      $q.dialog({
-        component: RustDeskConnect,
-        componentProps: { agent: summary.value, rustdesk: rustdesk.value },
-      });
+      openRustDesk($q, summary.value, rustdesk.value);
     }
 
     // a pop-out never offers to open a further pop-out (its own Popout
@@ -1693,7 +1661,6 @@ export default {
       powerEvent,
       platformIcon,
       appliance,
-      meshOfflineWarning,
       offline,
       offlineReason,
       isPopout,
@@ -1710,6 +1677,7 @@ export default {
       latestNote,
       rustdesk,
       appUpdateCount,
+      canConnectRustDesk,
       connectRustDesk,
       copyOutput,
       scopeLink,
@@ -1748,8 +1716,6 @@ export default {
       showAlertsManager,
       showRunScript,
       openPopout,
-      runRemoteBackground,
-      runTakeControl,
     };
   },
 };
@@ -1758,7 +1724,8 @@ export default {
 <style scoped>
 /* the page: hero on top, the tab strip and its panel take the rest */
 .device {
-  --rmm-radius: 12px;
+  container-type: inline-size;
+  --device-gap: 16px;
   display: flex;
   min-width: 0;
   min-height: 0;
@@ -1775,16 +1742,13 @@ export default {
   max-height: 55vh;
   flex: 0 0 auto;
   overflow-y: auto;
-  padding: 12px 20px 14px;
-  border-bottom: 1px solid var(--rmm-border);
-  background: var(
-    --rmm-hero-bg,
-    linear-gradient(
-      135deg,
-      color-mix(in srgb, var(--rmm-accent) 10%, var(--rmm-surface)),
-      var(--rmm-surface) 65%
-    )
-  );
+  margin: var(--device-gap);
+  padding: 20px;
+  border: 1px solid var(--rmm-border);
+  border-radius: var(--rmm-radius-lg);
+  box-shadow: var(--rmm-shadow);
+  background: var(--rmm-hero-bg);
+  overflow-wrap: anywhere;
 }
 
 .device-hero__crumbs {
@@ -1804,7 +1768,7 @@ export default {
 .device-hero__body {
   display: flex;
   align-items: flex-start;
-  gap: 16px 24px;
+  gap: 16px;
 }
 
 .device-hero__identity {
@@ -1825,16 +1789,12 @@ export default {
   display: flex;
   min-width: 0;
   align-items: center;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
-.device-hero__title-row > .rmm-pill,
-.device-hero__title-row > .q-badge,
 .device-hero__platform {
   flex-shrink: 0;
-}
-
-.device-hero__platform {
   color: var(--rmm-text-muted);
 }
 
@@ -1842,8 +1802,8 @@ export default {
   overflow: hidden;
   min-width: 0;
   margin: 0;
-  font-size: 1.5rem;
-  font-weight: 700;
+  font-size: var(--rmm-fs-xl);
+  font-weight: 650;
   letter-spacing: -0.02em;
   line-height: 1.25;
   text-overflow: ellipsis;
@@ -1869,11 +1829,26 @@ export default {
   font-size: var(--rmm-fs-xs);
 }
 
+.device-hero__tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border: 1px solid var(--rmm-border);
+  border-radius: var(--rmm-radius-sm);
+  background: var(--rmm-surface);
+  font-weight: 500;
+}
+
+.device-hero .rmm-pill {
+  max-width: 100%;
+}
+
 .device-hero__strip {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 10px;
+  gap: 8px;
+  margin-top: 16px;
 }
 
 .device-hero__strip a.rmm-pill {
@@ -1922,22 +1897,11 @@ export default {
   opacity: 0.55;
 }
 
-.device-hero__btn {
-  min-height: 32px;
-  padding: 2px 12px;
-}
-
-.device-hero__btn.q-btn--outline {
-  color: var(--rmm-text);
-  background: var(--rmm-surface);
-}
-
-.device-hero__btn.q-btn--outline::before {
-  border-color: var(--rmm-border-strong);
-}
-
-.device-hero__primary {
-  padding: 2px 14px;
+.device-hero__btn,
+.device-hero__actions :deep(.remote-control),
+.device-hero__actions :deep(.remote-tools .q-btn) {
+  min-height: 36px;
+  padding: 4px 10px;
 }
 
 .device-hero__kpis {
@@ -1955,7 +1919,7 @@ export default {
   gap: 1px;
   padding: 5px 10px;
   border: 1px solid var(--rmm-border);
-  border-radius: 8px;
+  border-radius: var(--rmm-radius-sm);
   color: var(--rmm-text);
   background: var(--rmm-surface);
   text-decoration: none;
@@ -1970,6 +1934,9 @@ export default {
 }
 
 .device-kpi__label {
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--rmm-text-muted);
   font-size: var(--rmm-fs-xs);
   line-height: 1.2;
@@ -1983,28 +1950,47 @@ export default {
   white-space: nowrap;
 }
 
-/* overview cards lift 1px on hover */
-.device-overview :deep(.rmm-card) {
-  transition:
-    transform 0.15s ease-out,
-    box-shadow 0.15s ease-out;
+.device-overview,
+.overview-grid {
+  display: grid;
+  gap: var(--device-gap);
+  grid-template-columns: minmax(0, 1fr);
 }
 
-.device-overview :deep(.rmm-card:hover) {
-  box-shadow: 0 6px 16px -8px rgba(15, 23, 42, 0.28);
-  transform: translateY(-1px);
+.device-overview {
+  padding: var(--device-gap);
+}
+
+.overview-grid:not(.overview-grid--wide) {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.device-overview :deep(.rmm-card__header) {
+  padding: 10px var(--device-gap);
+}
+
+.device-overview :deep(.rmm-card__body) {
+  padding: var(--device-gap);
+  overflow-wrap: anywhere;
+}
+
+.device-overview .rmm-card__title .q-icon {
+  margin-right: 4px;
+  color: var(--rmm-accent-text);
+  font-size: 18px;
 }
 
 .summary-disks {
   min-height: 176px;
+  height: 100%;
 }
 
 /* scrolls with the list. hides the bottom shade once the last disk
    is in view, so the shade only shows while more disks sit below.
    Three disks fit whole: each is two lines of 1.125rem plus the 8px bar
-   and its 4px margins, then two 12px gaps and the 12px padding */
+   and its 4px margins, then two 12px gaps and the card padding */
 .summary-disks__body {
-  max-height: calc(3 * (2.25rem + 16px) + 48px);
+  max-height: calc(3 * (2.25rem + 16px) + 24px + 2 * var(--device-gap));
   overflow-y: auto;
   background:
     linear-gradient(transparent, var(--rmm-surface) 50%) center bottom / 100%
@@ -2063,8 +2049,7 @@ export default {
 
 .checks-grid {
   display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(60px, 1fr));
   gap: 6px;
 }
 
@@ -2092,45 +2077,90 @@ export default {
   font-size: var(--rmm-fs-xs);
 }
 
-@media (max-width: 1100px) {
+@container (max-width: 1080px) {
   .device-hero__body {
     flex-direction: column;
     align-items: stretch;
   }
 
-  /* the 320px basis is meant as a width; stacked it became the height */
   .device-hero__identity {
     flex-basis: auto;
   }
 
   .device-hero__side {
-    align-items: flex-start;
+    align-items: stretch;
   }
 
-  .device-hero__actions,
-  .device-hero__kpis {
+  .device-hero__actions {
     justify-content: flex-start;
   }
-}
 
-@media (max-width: 700px) {
-  .device-hero {
-    padding: 10px 12px 12px;
+  .device-hero__kpis {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
   }
 
-  .device-hero__hostname {
-    overflow-wrap: anywhere;
+  .device-kpi {
+    min-width: 0;
+  }
+}
+
+@container (max-width: 930px) {
+  .device-hero,
+  .device-overview {
+    --device-gap: 12px;
+  }
+
+  .overview-grid:not(.overview-grid--wide) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container (max-width: 690px) {
+  .device-hero {
+    padding: 12px;
+  }
+
+  .device-hero__hostname,
+  .device-kpi__value {
     white-space: normal;
   }
+
+  .device-hero__kpis {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .overview-grid:not(.overview-grid--wide) {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
-@media (max-width: 420px) {
-  .rmm-kv {
+@container (max-width: 520px) {
+  .device-hero__actions {
+    gap: 4px;
+  }
+
+  .device-hero__actions :deep(.q-icon.on-left) {
+    display: none;
+  }
+
+  .device-hero__actions :deep(.q-btn:not(.q-btn--round)) {
+    font-size: var(--rmm-fs-sm);
+    padding: 4px 6px;
+  }
+
+  .device-kpi {
+    padding: 5px 6px;
+  }
+}
+
+@container (max-width: 420px) {
+  .device-overview :deep(.rmm-kv) {
     grid-template-columns: 1fr;
     gap: 3px;
   }
 
-  .rmm-kv > :nth-child(even) {
+  .device-overview :deep(.rmm-kv > :nth-child(even)) {
     margin-bottom: 6px;
   }
 }

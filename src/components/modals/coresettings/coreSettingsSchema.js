@@ -432,7 +432,7 @@ export function coreSettingsForms(ctx) {
     {
       name: "meshcentral",
       title: "MeshCentral",
-      text: "How the RMM connects to MeshCentral for remote control, file transfer and remote background.",
+      text: "How the RMM connects to MeshCentral for Remote Control, file transfer and Remote Tools.",
       blocks: mesh,
     },
     {

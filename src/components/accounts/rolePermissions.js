@@ -66,7 +66,7 @@ export const ROLE_SECTIONS = [
       {
         key: "can_use_mesh",
         label: "Use MeshCentral",
-        hint: "Take control, VNC, or open a remote background session.",
+        hint: "Use Remote Control (Mesh), VNC or Remote Tools.",
       },
       {
         key: "can_uninstall_agents",

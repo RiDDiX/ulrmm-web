@@ -122,8 +122,8 @@ const tableFields = computed(() => [
     options: choices([
       ["devicepage", "Device page"],
       ["editagent", "Edit Agent"],
-      ["takecontrol", "Take Control"],
-      ["remotebg", "Remote Background"],
+      ["takecontrol", "Remote Control (Mesh)"],
+      ["remotebg", "Remote Tools"],
       ["urlaction", "Run URL Action"],
     ]),
     // picking another action forgets the chosen URL action

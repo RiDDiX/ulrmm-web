@@ -369,7 +369,7 @@ export function usageLevel(
   return null;
 }
 
-// the action menu's mesh-routed items (Take Control, VNC) reach the device
+// the action menu's mesh-routed items (Remote Control, VNC) reach the device
 // through MeshCentral, not the RMM agent's NATS channel, so they stay usable
 // while the agent itself is offline or overdue
 export const MESH_OFFLINE_WARNING =

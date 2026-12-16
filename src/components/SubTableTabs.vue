@@ -89,6 +89,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useStore } from "vuex";
+import { onMenuKeydown } from "@/utils/menuKeys";
 import PerformanceTab from "@/components/agents/PerformanceTab.vue";
 import VaultTab from "@/components/agents/VaultTab.vue";
 import DebugTab from "@/components/agents/DebugTab.vue";
@@ -224,22 +225,6 @@ const tabModel = computed({
     if (value !== MORE) subtab.value = value;
   },
 });
-
-// arrow keys, Home and End walk the menu items
-function onMenuKeydown(e) {
-  const items = [...e.currentTarget.querySelectorAll(".q-item")];
-  const last = items.length - 1;
-  const at = items.indexOf(document.activeElement);
-  const target = {
-    ArrowDown: Math.min(at + 1, last),
-    ArrowUp: Math.max(at - 1, 0),
-    Home: 0,
-    End: last,
-  }[e.key];
-  if (target === undefined) return;
-  e.preventDefault();
-  items[target].focus();
-}
 
 // ~115px per labelled tab ("More" counts as one; it can carry the longest
 // label). Narrower than that shows icons, not labels

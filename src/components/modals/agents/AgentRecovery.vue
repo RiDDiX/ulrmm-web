@@ -63,7 +63,7 @@ const modes = [
   {
     value: "mesh",
     label: "Mesh Agent",
-    help: "Fix issues with the Mesh Agent which handles take control and file browser. The RMM agent restarts it (and reinstalls it on Windows), so the RMM agent must be online.",
+    help: "Fix issues with the Mesh Agent which handles Remote Control and the file browser. The RMM agent restarts it (and reinstalls it on Windows), so the RMM agent must be online.",
   },
   {
     value: "agent",

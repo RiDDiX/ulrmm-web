@@ -6,7 +6,7 @@ import { useStore } from "vuex";
 import { useQuasar } from "quasar";
 import { agentRebootNow, agentShutdown, agentSuspend } from "@/api/agents";
 import { editAgent, fetchAgent, removeAgent } from "@/api/agents";
-import { runWebVNC, sendAgentPing, wakeUpWOL } from "@/api/agents";
+import { sendAgentPing, wakeUpWOL } from "@/api/agents";
 import { runAgentChecks } from "@/api/checks";
 import { fetchScripts } from "@/api/scripts";
 import { fetchAgentUpdates, runAgentUpdateInstall } from "@/api/winupdates";
@@ -14,6 +14,7 @@ import { runAgentUpdateScan } from "@/api/winupdates";
 import { notifyError, notifySuccess } from "@/utils/notify";
 import { KMS_ACTIVATION_FILE } from "@/utils/scriptLibrary";
 import { installPrompt, rebootPrompt } from "@/utils/patchStatus";
+import { askVncPort } from "./remoteAccess";
 import ConfirmYesDialog from "@/components/agents/ConfirmYesDialog.vue";
 import RunScript from "@/components/modals/agents/RunScript.vue";
 
@@ -67,15 +68,6 @@ export function useAgentMenuActions(props, title) {
   }
 
   const runScript = (script) => open(RunScript, { agent: props.agent, script });
-
-  function askVncPort() {
-    ask({
-      prompt: { model: "5900", type: "text" },
-      title: "VNC Server Port",
-      ok: { label: "Launch", color: "primary" },
-      message: "Enter the VNC server port:",
-    }).onOk((port) => runWebVNC(agentId(), port));
-  }
 
   const activateKms = () =>
     quietly(async () => {
@@ -258,7 +250,7 @@ export function useAgentMenuActions(props, title) {
   return {
     open,
     runScript,
-    askVncPort,
+    askVncPort: () => askVncPort(quasar, agentId()),
     activateKms,
     toggleMaintenance,
     runChecks,
