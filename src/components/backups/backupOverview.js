@@ -32,7 +32,7 @@ export function trackingLabel(counters, method) {
   );
 }
 
-// Creation order can differ from snapshot order, e.g. after a synthetic full.
+// Creation order can differ from snapshot order.
 // A later block recheck changes verified_at, so only a matching run gives duration.
 export function backupOverview(info, now = Date.now()) {
   const points = info.images

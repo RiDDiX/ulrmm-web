@@ -210,16 +210,6 @@ describe("device backup overview", () => {
     expect(html).toContain("Refresh backups");
   });
 
-  it("does not mistake reused blocks for proof of synthetic creation", async () => {
-    const row = { ...point, new_bytes: 0 };
-    expect(await render(BackupPoint, { row, now })).not.toContain(
-      "Synthetic full",
-    );
-    expect(await render(BackupPoint, { row, now, synthetic: true })).toContain(
-      "Synthetic full",
-    );
-  });
-
   it("shows progress, live rate and controls only on an active run", async () => {
     const props = {
       agentId: "device",

@@ -21,7 +21,6 @@ import {
 const props = defineProps({
   row: { type: Object, required: true },
   verification: Object,
-  synthetic: Boolean,
   now: Number,
 });
 const store = useStore();
@@ -63,9 +62,7 @@ const isFiles = computed(() => props.row.native?.method === FILES_METHOD);
       </div>
       <div class="point-tags">
         <span class="point-type">{{ captureLabel(row) }}</span>
-        <span v-if="verified" class="point-type">{{
-          synthetic ? "Synthetic full" : "Full"
-        }}</span>
+        <span v-if="verified" class="point-type">Full</span>
         <span
           v-else
           class="rmm-pill text-capitalize"

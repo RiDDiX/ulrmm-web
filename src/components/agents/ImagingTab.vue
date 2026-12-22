@@ -72,8 +72,6 @@ function showSection(name) {
   );
 }
 const verification = ref({});
-// A zero-byte transfer can also be a normal full. Only creation identifies a synthetic point.
-const syntheticIds = ref(new Set());
 const info = ref(null),
   form = ref({}),
   resets = ref([]),
@@ -129,7 +127,6 @@ const {
     tab.value = "points";
     recovery.value = null;
     verification.value = {};
-    syntheticIds.value.clear();
     info.value = null;
     approval.value = null;
     grant.value = null;
@@ -395,28 +392,6 @@ const protect = (image, value) =>
 // a 409 means the change moved or was decided meanwhile: show it again;
 // confirming a change of hooks or one that lowers retention needs the
 // step-up, whose reason stays shown with this change
-function synthetic(image) {
-  $q.dialog({
-    title: "Create synthetic full?",
-    message:
-      "Create a new point using the verified blocks of this backup. Its retention period may be extended.",
-    cancel: true,
-  }).onOk(() =>
-    action(
-      (id, current) =>
-        stepUpCall($q, (config) =>
-          current()
-            ? api.post(`/${id}/images/${image.id}/synthetic/`, {}, config)
-            : null,
-        ),
-      ({ image_id }) => {
-        syntheticIds.value.add(image_id);
-        notifySuccess("Synthetic full created");
-      },
-      image,
-    ),
-  );
-}
 function releaseLock(image) {
   $q.dialog({
     title: "Release governance lock?",
@@ -828,7 +803,6 @@ function acknowledge(image) {
             v-for="row in info.images"
             :key="row.id"
             :row="row"
-            :synthetic="syntheticIds.has(row.id)"
             :now="now"
             :verification="verification[row.id]"
           >
@@ -911,20 +885,6 @@ function acknowledge(image) {
               label="Release lock"
               :disable="busy || !!error"
               @click="releaseLock(row)"
-            />
-            <q-btn
-              v-if="
-                info.can_manage &&
-                row.native?.method &&
-                row.status === 'verified'
-              "
-              flat
-              dense
-              no-caps
-              icon="library_add"
-              label="Synthetic full"
-              :disable="busy || !!error"
-              @click="synthetic(row)"
             />
             <q-toggle
               v-if="info.can_manage && row.status === 'verified'"
