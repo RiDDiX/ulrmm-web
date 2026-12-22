@@ -1,5 +1,9 @@
 # Web interface changelog
 
+## 1.22.12.2026 (2026-12-22)
+
+- Backups: **Synthetic full** is removed. Every point already restores on its own, and the extra entry took the place of a real point in the retention
+
 ## 3.16.12.2026 (2026-12-16)
 
 - Software, Windows: the uninstall dialog suggests the quiet uninstall command of a program when it has one, else the normal one, both as they are in the registry. `/qn` and `/norestart` for MSI packages are now added by the agent (agent 2.16.12.2026 or later)
