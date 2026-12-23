@@ -38,6 +38,10 @@
               >Up to date</span
             >
           </div>
+          <p v-if="unreleased" class="text-caption rmm-muted q-mt-sm q-mb-none">
+            v{{ unreleased }} is in the source code already, but its signed
+            release is not published yet. It shows up here once it is.
+          </p>
 
           <q-banner
             v-if="!info.runner_installed"
@@ -76,17 +80,10 @@
             <div v-if="currentPending.error" class="q-pa-md rmm-muted">
               Changelog not available: {{ currentPending.error }}
             </div>
-            <div
-              v-else-if="!currentPending.releases?.length"
-              class="q-pa-md rmm-muted"
-            >
+            <div v-else-if="!releases.length" class="q-pa-md rmm-muted">
               No new entries.
             </div>
-            <div
-              v-for="r in currentPending.releases || []"
-              :key="r.version"
-              class="q-px-sm q-py-sm"
-            >
+            <div v-for="r in releases" :key="r.version" class="q-px-sm q-py-sm">
               <div class="text-weight-medium">
                 {{ r.version }}
                 <span v-if="r.date" class="text-caption q-ml-sm">{{
@@ -94,7 +91,9 @@
                 }}</span>
               </div>
               <ul class="q-my-xs">
-                <li v-for="(item, i) in r.items" :key="i">{{ item }}</li>
+                <li v-for="(item, i) in r.items" :key="i">
+                  <ChangelogItem :text="item" />
+                </li>
               </ul>
             </div>
           </q-scroll-area>
@@ -106,13 +105,12 @@
 
           <div class="row items-center q-gutter-sm">
             <q-btn
-              unelevated
+              :unelevated="!reinstall"
+              :outline="reinstall"
               no-caps
               color="primary"
               icon="system_update_alt"
-              :label="
-                nextVersion ? `Install v${nextVersion}` : 'Install latest'
-              "
+              :label="installLabel"
               :disable="!canStart || olderThanInstalled"
               :loading="starting === 'release'"
               @click="
@@ -224,6 +222,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useQuasar } from "quasar";
 import type { AxiosRequestConfig } from "axios";
+import ChangelogItem from "@/components/ui/ChangelogItem.vue";
 import AgentFleetCard from "./AgentFleetCard.vue";
 import UpdateSources from "./UpdateSources.vue";
 import UpdateStepper from "./UpdateStepper.vue";
@@ -315,6 +314,25 @@ const olderThanInstalled = computed(
     !!nextVersion.value &&
     isNewer(info.value?.current_version || "", nextVersion.value),
 );
+const reinstall = computed(() => upToDate.value && !olderThanInstalled.value);
+const installLabel = computed(() => {
+  if (!nextVersion.value) return "Install latest";
+  return `${reinstall.value ? "Reinstall" : "Install"} v${nextVersion.value}`;
+});
+// the changelog comes from the branch, which can be ahead of the signed release
+const releases = computed(() =>
+  (currentPending.value.releases || []).filter(
+    (r) => !releaseVersion.value || !isNewer(r.version, releaseVersion.value),
+  ),
+);
+const unreleased = computed(() => {
+  const next = info.value?.pending?.server?.next || "";
+  return releaseVersion.value &&
+    isNewer(next, releaseVersion.value) &&
+    isNewer(next, info.value?.current_version || "")
+    ? next
+    : "";
+});
 const running = computed(
   () => outcome.value === "running" || outcome.value === "reconnect",
 );

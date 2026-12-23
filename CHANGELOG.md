@@ -1,5 +1,10 @@
 # Web interface changelog
 
+## Unreleased
+
+- Updates: the notes under **What changes** no longer list a version whose signed release is not published yet. A line names that version instead, and the button says **Reinstall** when the newest release is installed already
+- Updates and About: the changelog shows bold text, code and links instead of their Markdown characters
+
 ## 1.23.12.2026 (2026-12-23)
 
 - **Send command**, **Run script** and the bulk versions can wait for devices that are off, with an expiry. They now open for offline devices too

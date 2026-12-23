@@ -81,7 +81,9 @@
             <span v-if="r.date" class="text-caption q-ml-sm">{{ r.date }}</span>
           </div>
           <ul class="q-my-xs">
-            <li v-for="(item, i) in r.items" :key="i">{{ item }}</li>
+            <li v-for="(item, i) in r.items" :key="i">
+              <ChangelogItem :text="item" />
+            </li>
           </ul>
         </div>
         <div v-if="current.changelog.length > shown" class="q-pa-sm">
@@ -121,6 +123,7 @@
 import { computed, onMounted, ref, watch } from "vue";
 import DialogHeader from "@/components/ui/DialogHeader.vue";
 import { fetchAbout } from "@/api/core";
+import ChangelogItem from "@/components/ui/ChangelogItem.vue";
 import { parseChangelog } from "@/utils/changelog";
 import { version as webVersion } from "../../../package.json";
 import webChangelog from "../../../CHANGELOG.md?raw";
