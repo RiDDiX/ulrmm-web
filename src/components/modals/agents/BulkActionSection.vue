@@ -178,6 +178,7 @@
       :rules="[
         (v) => !!v || 'Required',
         (v) => v >= 5 || 'Minimum is 5 seconds',
+        queuedTimeoutRule(state.queue_offline),
       ]"
       type="number"
       label="Timeout (seconds)"
@@ -187,6 +188,12 @@
       dense
       stack-label
       hide-bottom-space
+    />
+    <QueueOption
+      v-model:queue="state.queue_offline"
+      v-model:minutes="state.expires_minutes"
+      class="q-mt-md"
+      label="Also run on offline devices when they are back"
     />
   </q-card-section>
 
@@ -207,10 +214,12 @@ import { cmdPlaceholder } from "@/composables/agents";
 import { runAsUserToolTip } from "@/constants/constants";
 import { RUN_AS_OPTIONS } from "@/utils/packages";
 import { envMasker } from "@/utils/scriptVariables";
+import { queuedTimeoutRule } from "@/utils/pendingActions";
 import RmmSelect from "@/components/ui/RmmSelect.vue";
 import HelpTip from "@/components/ui/HelpTip.vue";
 import ScriptVariablesForm from "@/components/scripts/ScriptVariablesForm.vue";
 import BulkChoice from "@/components/modals/agents/BulkChoice.vue";
+import QueueOption from "@/components/agents/QueueOption.vue";
 
 const props = defineProps({
   draft: { type: Object, required: true },

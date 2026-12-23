@@ -14,7 +14,11 @@
       <DialogHeader
         title-id="run-script-title"
         :title="`Run a script on ${deviceName(agent)}`"
-        subtitle="Runs one of your scripts on this agent now"
+        :subtitle="
+          queue
+            ? 'Runs once when the device is online'
+            : 'Runs one of your scripts on this agent now'
+        "
       >
         <template #actions>
           <q-btn
@@ -92,6 +96,7 @@
             :rules="[
               (v) => !!v || 'Required',
               (v) => v >= 5 || 'Minimum is 5 seconds',
+              queuedTimeoutRule(queue),
             ]"
             type="number"
             label="Timeout (seconds)"
@@ -102,10 +107,11 @@
             stack-label
             hide-bottom-space
           />
+          <QueueOption v-model:queue="queue" v-model:minutes="expiry" />
         </q-card-section>
 
         <q-card-section
-          v-if="windowsUser || !hosted"
+          v-if="windowsUser || !(hosted || queue)"
           class="q-pt-none q-gutter-y-sm"
         >
           <div class="rmm-label">Run options</div>
@@ -114,7 +120,7 @@
             <HelpTip class="q-ml-xs" :text="runAsUserToolTip" />
           </div>
           <q-checkbox
-            v-if="!hosted"
+            v-if="!hosted && !queue"
             v-model="form.run_on_server"
             :disable="!serverScripts"
             dense
@@ -132,7 +138,10 @@
           </q-checkbox>
         </q-card-section>
 
-        <q-card-section v-if="!form.run_on_server" class="q-pt-none">
+        <div v-if="queue" class="run-script__hint q-px-md q-pb-md">
+          The output is saved to the agent's history.
+        </div>
+        <q-card-section v-else-if="!form.run_on_server" class="q-pt-none">
           <div id="run-script-output-label" class="rmm-label">Output</div>
           <q-option-group
             v-model="form.output"
@@ -145,7 +154,7 @@
           <div class="run-script__hint q-mt-xs">{{ outputHint }}</div>
         </q-card-section>
 
-        <template v-if="form.output === 'email'">
+        <template v-if="!queue && form.output === 'email'">
           <q-card-section class="q-pt-none">
             <div class="q-gutter-sm">
               <q-radio
@@ -168,7 +177,10 @@
           </q-card-section>
         </template>
 
-        <q-card-section v-if="form.output === 'collector'" class="q-pt-none">
+        <q-card-section
+          v-if="!queue && form.output === 'collector'"
+          class="q-pt-none"
+        >
           <rmm-select
             v-model="form.custom_field"
             :options="customFieldOptions"
@@ -185,7 +197,7 @@
           </q-checkbox>
         </q-card-section>
 
-        <FormButtons label="Run" :loading="loading" />
+        <FormButtons :label="queue ? 'Queue' : 'Run'" :loading="loading" />
 
         <RunScriptResult
           v-if="result !== null"
@@ -210,18 +222,24 @@ import { notifyError, notifySuccess } from "@/utils/notify";
 import { runAsUserToolTip } from "@/constants/constants";
 import { envMasker } from "@/utils/scriptVariables";
 import { deviceName } from "@/utils/deviceName";
+import {
+  DEFAULT_EXPIRY,
+  queuedTimeoutRule,
+  startsQueued,
+} from "@/utils/pendingActions";
 import RmmSelect from "@/components/ui/RmmSelect.vue";
 import ScriptVariablesForm from "@/components/scripts/ScriptVariablesForm.vue";
 import ScriptFormModal from "@/components/scripts/ScriptFormModal.vue";
 import DialogHeader from "@/components/ui/DialogHeader.vue";
 import HelpTip from "@/components/ui/HelpTip.vue";
 import FormButtons from "@/components/agents/FormButtons.vue";
+import QueueOption from "@/components/agents/QueueOption.vue";
 import RunScriptResult from "@/components/modals/agents/RunScriptResult.vue";
 
 import type { Agent } from "@/types/agents";
 
 const props = defineProps<{
-  agent: Agent;
+  agent: Agent & { status?: string };
   script?: number; // preselected script id
 }>();
 defineEmits([...useDialogPluginComponent.emits]);
@@ -318,6 +336,8 @@ const form = ref({
   run_on_server: false,
 });
 
+const queue = ref(startsQueued(props.agent));
+const expiry = ref(DEFAULT_EXPIRY);
 const result = ref(null);
 const loading = ref(false);
 const maximized = ref(false);
@@ -340,6 +360,17 @@ async function sendScript() {
   result.value = null;
   loading.value = true;
   try {
+    if (queue.value) {
+      const queued = await runScript(props.agent.agent_id, {
+        ...form.value,
+        output: "forget",
+        queue: true,
+        expires_minutes: expiry.value,
+      });
+      onDialogHide();
+      notifySuccess(queued.message);
+      return;
+    }
     result.value = await withStepUp($q, (config) =>
       runScript(props.agent.agent_id, form.value, config),
     );
@@ -379,6 +410,12 @@ async function viewCode() {
     viewing.value = false;
   }
 }
+
+// server scripts run right away or not at all
+watch(queue, () => {
+  form.value.run_on_server = false;
+  result.value = null;
+});
 
 // the recipients only make sense for the mode they were typed in
 watch([() => form.value.output, () => form.value.emailMode], () => {

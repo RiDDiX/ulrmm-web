@@ -16,7 +16,11 @@
       <DialogHeader
         title-id="send-command-title"
         :title="`Send command on ${deviceName(agent)}`"
-        subtitle="Runs one command on this agent now and shows its output"
+        :subtitle="
+          queue
+            ? 'Runs once when the device is online'
+            : 'Runs one command on this agent now and shows its output'
+        "
       />
       <q-form @submit="submit">
         <q-card-section class="q-gutter-y-sm">
@@ -81,9 +85,10 @@
             stack-label
             hide-bottom-space
           />
+          <QueueOption v-model:queue="queue" v-model:minutes="expiry" />
         </q-card-section>
-        <FormButtons label="Send" :loading="loading">
-          <div class="row items-center no-wrap">
+        <FormButtons :label="queue ? 'Queue' : 'Send'" :loading="loading">
+          <div v-if="!queue" class="row items-center no-wrap">
             <q-toggle v-model="followLive" label="Stream Output" />
             <HelpTip
               class="q-ml-xs"
@@ -136,6 +141,9 @@ import CommandStream from "@/components/agents/CommandStream.vue";
 import DialogHeader from "@/components/ui/DialogHeader.vue";
 import HelpTip from "@/components/ui/HelpTip.vue";
 import FormButtons from "@/components/agents/FormButtons.vue";
+import QueueOption from "@/components/agents/QueueOption.vue";
+import { DEFAULT_EXPIRY, startsQueued } from "@/utils/pendingActions";
+import { notifySuccess } from "@/utils/notify";
 
 defineOptions({ name: "SendCommand" });
 defineEmits([...useDialogPluginComponent.emits]);
@@ -167,6 +175,8 @@ const form = ref({
   run_as_user: false,
 });
 
+const queue = ref(startsQueued(props.agent));
+const expiry = ref(DEFAULT_EXPIRY);
 const loading = ref(false);
 const reply = ref(null);
 const followLive = ref(false);
@@ -182,6 +192,22 @@ async function submit() {
   streamText.value = "";
   closedSilent.value = false;
   streamOpen.value = false;
+
+  if (queue.value) {
+    try {
+      const queued = await sendAgentCommand(props.agent.agent_id, {
+        ...form.value,
+        queue: true,
+        expires_minutes: expiry.value,
+      });
+      notifySuccess(queued.message);
+      onDialogHide();
+    } catch (e) {
+      console.error("queueing failed", e?.response?.status);
+    }
+    loading.value = false;
+    return;
+  }
 
   if (followLive.value) {
     streamCommand.value = form.value.cmd;

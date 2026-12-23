@@ -28,6 +28,11 @@ export function deletePendingAction(id) {
   return logs.delete(`/pendingactions/${id}/`);
 }
 
+// gives up on the result of a queued run that was already sent
+export function closePendingAction(id) {
+  return logs.delete(`/pendingactions/${id}/`, { params: { close: true } });
+}
+
 export function fetchAgentPendingActions(agent_id, config) {
   return endpoint("/agents").get(`/${agent_id}/pendingactions/`, config);
 }

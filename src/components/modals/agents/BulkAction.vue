@@ -11,7 +11,9 @@
       <DialogHeader
         title-id="bulk-action-title"
         :title="modalTitle"
-        :subtitle="modeSubtitles[mode]"
+        :subtitle="
+          state.queue_offline ? queuedSubtitles[mode] : modeSubtitles[mode]
+        "
       />
       <ol class="bulk-steps" aria-label="Steps">
         <li
@@ -67,6 +69,7 @@
         :agents="reviewAgents"
         :mode="mode"
         :run-as="state.run_as"
+        :queued="state.queue_offline"
         :label="finalLabel"
         :target-text="targetText"
         :action-text="actionText"
@@ -91,6 +94,7 @@ import { PLAT_LABELS, RUN_AS_LABELS } from "@/utils/packages";
 import { useAgentDropdown } from "@/composables/agents";
 import { useCustomFieldDropdown } from "@/composables/core";
 import { notifyError, notifySuccess } from "@/utils/notify";
+import { DEFAULT_EXPIRY, EXPIRY_OPTIONS } from "@/utils/pendingActions";
 
 import DialogHeader from "@/components/ui/DialogHeader.vue";
 import ConfirmYesDialog from "@/components/agents/ConfirmYesDialog.vue";
@@ -128,6 +132,13 @@ const modeSubtitles = {
   suspend: "Puts every targeted agent that is online to sleep",
   wake: "Sends Wake-on-LAN to every targeted agent, online or offline",
   package: "Installs a software package on every targeted agent that is online",
+};
+
+const queuedSubtitles = {
+  command:
+    "Runs one command on every targeted agent, on offline ones when they are back",
+  script:
+    "Runs a script on every targeted agent, on offline ones when they are back",
 };
 
 const modalTitles = {
@@ -196,6 +207,9 @@ const state = reactive({
   // device group pk, used by target "group"
   group: null,
   ...off("collector_all_output", "save_to_agent_note", "run_as_user"),
+  // commands and scripts only
+  queue_offline: false,
+  expires_minutes: DEFAULT_EXPIRY,
   client,
   site,
   agents,
@@ -331,7 +345,10 @@ const targetText = computed(() => {
 });
 
 const actionText = computed(() => {
-  const runAs = state.run_as_user ? ", run as user" : "";
+  const expiry = EXPIRY_OPTIONS.find((o) => o.value === state.expires_minutes);
+  const runAs =
+    (state.run_as_user ? ", run as user" : "") +
+    (state.queue_offline ? `, expires after ${expiry.label}` : "");
   switch (props.mode) {
     case "command": {
       const shell = state.shell === "custom" ? state.custom_shell : state.shell;
@@ -430,8 +447,9 @@ function confirmRun() {
       actionVerb: `the bulk ${kind}`,
       title: `${finalLabel.value}?`,
       okLabel: finalLabel.value,
-      consequence:
-        "Applies to every agent you can see and cannot be recalled once queued.",
+      consequence: state.queue_offline
+        ? "Applies to every agent you can see. Only runs that still wait for their device can be cancelled, in Pending actions."
+        : "Applies to every agent you can see and cannot be recalled once queued.",
     },
   }).onOk(runAction);
 }

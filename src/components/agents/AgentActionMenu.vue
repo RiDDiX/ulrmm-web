@@ -60,6 +60,7 @@ import {
   applianceOf,
   relativeTime,
 } from "@/utils/format";
+import { QUEUE_TIP } from "@/utils/pendingActions";
 import { useAgentMenuActions } from "@/components/agents/useAgentMenuActions";
 import { useAgentMenuLists } from "@/components/agents/useAgentMenuLists";
 import { useRustDeskMenu } from "@/components/agents/useRustDeskMenu";
@@ -172,6 +173,8 @@ const groups = computed(() => {
   const noStarred = starred.value.length === 0;
   const noLinks = webLinks.value.length === 0;
   const needsAgent = { offline: down, offlineTip: onlineTip.value };
+  // the dialogs queue it for an offline device
+  const queueable = { offline: down, offlineTip: QUEUE_TIP };
   // MeshCentral works without the RMM agent, the entry stays enabled
   const viaMesh = (hint) => ({
     offline: down,
@@ -219,7 +222,7 @@ const groups = computed(() => {
       row: {
         icon: "schedule",
         label: "Pending agent actions",
-        hint: "Queued reboots, agent updates and installs",
+        hint: "Queued reboots, agent updates, installs, commands and scripts",
       },
       pick: () => open(PendingActionsDialog, { agent: props.agent }),
     },
@@ -273,15 +276,14 @@ const groups = computed(() => {
       row: {
         icon: "keyboard_command_key",
         label: "Send command",
-        disable: down,
         ripple: true,
       },
-      gate: needsAgent,
+      gate: queueable,
       pick: () => open(SendCommandDialog, { agent: props.agent }),
     },
     {
-      row: { icon: "code", label: "Run script", disable: down, ripple: true },
-      gate: needsAgent,
+      row: { icon: "code", label: "Run script", ripple: true },
+      gate: queueable,
       pick: () => runScript(),
     },
     {
@@ -291,25 +293,24 @@ const groups = computed(() => {
         caption: noStarred
           ? "Star scripts in the Script Manager to list them here"
           : undefined,
-        disable: noStarred || down,
+        disable: noStarred,
         close: false,
         arrow: true,
         ripple: true,
       },
-      gate: needsAgent,
-      // a disabled q-item still opens its q-menu on click, so offline or
-      // without starred scripts there is none
-      submenu: !down &&
-        !noStarred && {
-          items: starred.value.map((script) => ({
-            id: script.id,
-            label: script.name,
-            run: () => runScript(script.id),
-          })),
-          place: BESIDE,
-          dense: true,
-          closes: true,
-        },
+      gate: queueable,
+      // a disabled q-item still opens its q-menu on click, so without
+      // starred scripts there is none
+      submenu: !noStarred && {
+        items: starred.value.map((script) => ({
+          id: script.id,
+          label: script.name,
+          run: () => runScript(script.id),
+        })),
+        place: BESIDE,
+        dense: true,
+        closes: true,
+      },
     },
     !catalogDenied.value && {
       row: {

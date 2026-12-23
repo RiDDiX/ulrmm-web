@@ -36,7 +36,9 @@
       {{
         mode === "wake"
           ? "Wake-on-LAN goes to every agent listed, online or offline."
-          : "Only agents that are online when you run this are addressed. Offline agents are skipped and do not run it later."
+          : queued
+            ? "Online devices run it now. Offline devices run it once when they are back, until it expires."
+            : "Only agents that are online when you run this are addressed. Offline agents are skipped and do not run it later."
       }}
     </div>
     <div v-if="allOffline" class="q-mt-sm text-warning" role="status">
@@ -82,6 +84,8 @@ const props = defineProps({
   agents: { type: Array, required: true },
   mode: String,
   runAs: String,
+  // offline agents get it when they are back
+  queued: Boolean,
   label: String,
   targetText: String,
   actionText: String,
@@ -98,9 +102,10 @@ const shownNames = computed(() => {
   return showAll.value ? names : names.slice(0, PREVIEW);
 });
 
-// wake goes to offline agents as well, the server does not skip them
+// wake and queued runs go to offline agents as well, the server does not
+// skip them
 const offlineCount = computed(() =>
-  props.mode === "wake"
+  props.mode === "wake" || props.queued
     ? 0
     : props.agents.filter((a) => a.status !== "online").length,
 );

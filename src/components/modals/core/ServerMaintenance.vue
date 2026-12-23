@@ -103,7 +103,7 @@ const TABLES = [
   {
     value: "pending_actions",
     label: "Pending actions",
-    caption: "Deletes completed pending actions",
+    caption: "Deletes finished pending actions",
   },
   {
     value: "alerts",

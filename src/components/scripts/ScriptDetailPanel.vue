@@ -113,7 +113,6 @@
               :key="a.agent_id"
               clickable
               v-close-popup
-              :disable="a.status !== 'online'"
               :data-agent="a.agent_id"
               @click="$emit('run', a)"
             >
@@ -425,8 +424,8 @@ function openRunMenu() {
 
 const platformHint = computed(() =>
   platforms.value.includes(ANY_PLATFORM)
-    ? "All platforms. Offline devices cannot run scripts."
-    : `${platforms.value.map(platformLabel).join(", ")} devices only. Offline devices cannot run scripts.`,
+    ? "All platforms. Offline devices run it when they are back."
+    : `${platforms.value.map(platformLabel).join(", ")} devices only. Offline devices run it when they are back.`,
 );
 
 const matchingAgents = computed(() => {

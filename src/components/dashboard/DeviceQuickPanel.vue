@@ -51,11 +51,10 @@
           icon="code"
           label="Run script"
           class="full-width"
-          :disable="offline"
           @click="showRunScript"
         />
         <q-tooltip>{{
-          offline ? offlineReason : "Run a script on this device"
+          offline ? QUEUE_TIP : "Run a script on this device"
         }}</q-tooltip>
       </div>
     </div>
@@ -245,6 +244,7 @@ import {
 } from "@/utils/format";
 import { deviceName } from "@/utils/deviceName";
 import { historyActivityRow } from "@/utils/appupdates";
+import { QUEUE_TIP } from "@/utils/pendingActions";
 import { statusTooltip as rowStatusTooltip } from "@/components/agentTableRows";
 import AgentRemoteActions from "@/components/agents/AgentRemoteActions.vue";
 import AgentActionMenu from "@/components/agents/AgentActionMenu.vue";
@@ -277,10 +277,6 @@ let generation = 0;
 const formatDate = computed(() => store.getters.formatDate);
 const status = computed(() => agentStatusMeta(props.agent.status));
 const offline = computed(() => props.agent.status !== "online");
-const offlineReason = computed(
-  () =>
-    `Needs the agent online, last seen ${relativeTime(props.agent.last_seen)}`,
-);
 const statusTooltip = computed(() => rowStatusTooltip(props.agent));
 const shownName = computed(() => deviceName(props.agent));
 // hostname on this line when it differs from the display name

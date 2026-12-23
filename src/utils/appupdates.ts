@@ -4,6 +4,8 @@
 // third-party app updates (GET /appupdates/<agent_id>/): row states and the
 // effective policy
 
+import { queuedOutcome } from "@/utils/pendingActions";
+
 export interface AppUpdate {
   source: string;
   app_id: string;
@@ -152,6 +154,8 @@ export interface HistoryRow {
   username?: string | null;
   results?: string | null;
   script_results?: { retcode?: number | null } | null;
+  // state of the pending action a queued run came from, else null
+  queued_status?: string | null;
 }
 
 // one agent history row as a line of the device quick panel's Activity list
@@ -172,8 +176,10 @@ export function historyActivityRow(h: HistoryRow) {
       caption: `App update ${by} · ${outcome.label.toLowerCase()}`,
     };
   }
-  const result =
-    h.type === "cmd_run"
+  const queued = queuedOutcome(h.queued_status);
+  const result = queued
+    ? queued.label.toLowerCase()
+    : h.type === "cmd_run"
       ? h.results
         ? "output received"
         : "no output"

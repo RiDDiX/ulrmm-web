@@ -153,6 +153,7 @@ import { useQuasar } from "quasar";
 import { fetchAgentHistory } from "@/api/agents";
 import { historyOutcome } from "@/utils/appupdates";
 import { formatTableColumnText } from "@/utils/format";
+import { queuedOutcome } from "@/utils/pendingActions";
 import { notifyInfo } from "@/utils/notify";
 import ScriptOutput from "@/components/checks/ScriptOutput.vue";
 import ExportTableBtn from "@/components/ui/ExportTableBtn.vue";
@@ -171,6 +172,8 @@ const $q = useQuasar();
 // a cmd_run row has no retcode and exists before the agent answers, so
 // success cannot be read off it
 function resultOf(row) {
+  const queued = queuedOutcome(row.queued_status);
+  if (queued) return queued;
   if (row.type === "cmd_run") {
     return row.results
       ? { label: "Output received", icon: "subject", color: null }

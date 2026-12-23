@@ -110,10 +110,9 @@
                 icon="code"
                 label="Run script"
                 class="device-hero__btn"
-                :disable="offline"
                 @click="showRunScript"
               />
-              <q-tooltip v-if="offline">{{ offlineReason }}</q-tooltip>
+              <q-tooltip v-if="offline">{{ QUEUE_TIP }}</q-tooltip>
               <q-tooltip v-else
                 >Run one of your scripts on this device</q-tooltip
               >
@@ -861,6 +860,7 @@ import {
   wolLabel,
 } from "@/utils/health";
 import PendingActions from "@/components/logs/PendingActions.vue";
+import { QUEUE_TIP } from "@/utils/pendingActions";
 import AutomationManager from "@/components/automation/AutomationManager.vue";
 import AlertsManager from "@/components/AlertsManager.vue";
 import RunScript from "@/components/modals/agents/RunScript.vue";
@@ -1663,6 +1663,7 @@ export default {
       appliance,
       offline,
       offlineReason,
+      QUEUE_TIP,
       isPopout,
       serialNumber,
       cpu,

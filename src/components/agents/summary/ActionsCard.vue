@@ -7,7 +7,7 @@
       <div class="rmm-card__header">
         <div class="rmm-card__title">Actions</div>
         <HelpTip
-          text="Queued reboots, agent updates, installs and scripts for this device, and the latest completed ones"
+          text="Queued reboots, agent updates, installs and scripts for this device, and the latest finished ones"
         />
         <q-space />
         <a
@@ -27,7 +27,14 @@
           <div class="actions-list__title rmm-muted">{{ list.title }}</div>
           <div v-if="!list.rows.length" class="rmm-muted">{{ list.empty }}</div>
           <div v-for="a in list.rows" :key="a.id" class="actions-list__row">
-            <span class="actions-list__desc">{{ a.description }}</span>
+            <span class="actions-list__desc"
+              >{{ a.description }}
+              <span
+                v-if="isDone(a) && a.status !== 'completed'"
+                class="rmm-muted"
+                >· {{ finishedState(a.status).label }}</span
+              ></span
+            >
             <span class="rmm-muted" :title="formatDate(a.entry_time)">{{
               relativeTime(a.entry_time)
             }}</span>
@@ -44,6 +51,7 @@ import { useStore } from "vuex";
 import { fetchAgentPendingActions } from "@/api/logs";
 import { SILENT_REQUEST_CONFIG } from "@/constants/constants";
 import { relativeTime } from "@/utils/format";
+import { finishedState, isDone } from "@/utils/pendingActions";
 import HelpTip from "@/components/ui/HelpTip.vue";
 
 const props = defineProps({
@@ -67,16 +75,16 @@ let seq = 0;
 const lists = computed(() => [
   {
     title: "Pending",
-    rows: actions.value.filter((a) => a.status === "pending").slice(0, SHOWN),
+    rows: actions.value.filter((a) => !isDone(a)).slice(0, SHOWN),
     empty: "Nothing pending.",
   },
   {
-    title: "Completed",
+    title: "Finished",
     rows: actions.value
-      .filter((a) => a.status === "completed")
+      .filter(isDone)
       .sort((a, b) => (a.entry_time < b.entry_time ? 1 : -1))
       .slice(0, SHOWN),
-    empty: "Nothing completed yet.",
+    empty: "Nothing finished yet.",
   },
 ]);
 
@@ -100,7 +108,7 @@ watch(
       failed.value = !denied.value;
       actions.value = [];
     }
-    emit("count", actions.value.filter((a) => a.status === "pending").length);
+    emit("count", actions.value.filter((a) => !isDone(a)).length);
   },
   { immediate: true },
 );

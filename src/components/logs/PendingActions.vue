@@ -65,7 +65,7 @@
               class="full-width"
               icon="pending_actions"
               title="No pending actions"
-              text="Scheduled reboots, agent updates and software installs that wait for an agent show up here."
+              text="Scheduled reboots, agent updates, software installs, commands and scripts that wait for an agent show up here."
             />
           </div>
         </template>
@@ -80,14 +80,14 @@
               dense
               flat
               no-caps
-              :label="`${showCompleted ? 'Hide' : 'Show'} ${doneCount} completed`"
-              :icon="showCompleted ? 'visibility_off' : 'visibility'"
-              @click="showCompleted = !showCompleted"
+              :label="`${showFinished ? 'Hide' : 'Show'} finished`"
+              :icon="showFinished ? 'visibility_off' : 'visibility'"
+              @click="toggleFinished"
             >
               <q-tooltip>{{
-                showCompleted
+                showFinished
                   ? "Show only actions that still wait"
-                  : "Also list actions that already ran"
+                  : "Also list actions that ran, expired or did not run"
               }}</q-tooltip>
             </q-btn>
           </div>
@@ -122,13 +122,25 @@
               <span class="sr-only">{{ typeInfo(row).label }}</span>
               <q-tooltip>{{ typeInfo(row).label }}</q-tooltip>
             </q-td>
-            <q-td v-if="row.status !== 'completed'" class="rmm-num">
+            <q-td v-if="!isDone(row)" class="rmm-num">
               {{ dueText(row) }}
             </q-td>
             <q-td v-else>
-              <span class="rmm-pill rmm-pill--positive">Completed</span>
+              <span
+                class="rmm-pill"
+                :class="`rmm-pill--${finishedState(row.status).tone}`"
+                >{{ finishedState(row.status).label }}</span
+              >
             </q-td>
-            <q-td>{{ row.description }}</q-td>
+            <q-td>
+              {{ row.description }}
+              <div v-if="row.command" class="pending-command">
+                {{ row.command }}
+              </div>
+              <q-tooltip v-if="isQueuedRun(row) && row.details?.username">
+                Queued by {{ row.details.username }}
+              </q-tooltip>
+            </q-td>
             <template v-if="!agent">
               <q-td class="text-weight-medium">{{ row.hostname }}</q-td>
               <q-td>{{ row.client }}</q-td>
@@ -151,7 +163,7 @@
                 @click="showOutput(row.details.output)"
               />
             </q-td>
-            <q-td v-else></q-td>
+            <q-td v-else>{{ queuedNote(row) }}</q-td>
             <q-td class="text-right" @click.stop>
               <RowActions :label="`Actions for ${row.description}`">
                 <q-list dense style="min-width: 220px">
@@ -174,6 +186,7 @@ import * as logsApi from "@/api/logs";
 import { getNextAgentUpdateTime } from "@/utils/format";
 import { notifySuccess as toastOk } from "@/utils/notify";
 import { deviceName } from "@/utils/deviceName";
+import { finishedState, isDone, isQueuedRun } from "@/utils/pendingActions";
 import { sortableHeaders as vSortableHeaders } from "@/utils/sortableHeaders";
 import PreDialog from "@/components/ui/PreDialog.vue";
 import RowActions from "@/components/ui/RowActions.vue";
@@ -222,7 +235,8 @@ const TABLE_ATTRS = {
 const HEADER_TIPS = {
   type: "Kind of action; hover the icon for its name",
   due: "When it runs: a set time, the next update cycle or the next check-in",
-  details: "Installer output, once a software install has finished",
+  details:
+    "Output of a finished software install, or why a queued command did not run",
 };
 
 const SOFTWARE_INSTALLS = ["chocoinstall", "wingetinstall"];
@@ -244,21 +258,12 @@ const store = useStore();
 const formatDate = (v) => store.getters.formatDate(v);
 
 const items = ref([]);
-const showCompleted = ref(false);
+const showFinished = ref(false);
 const loading = ref(false);
 const error = ref("");
 
-const isDone = (a) => a.status === "completed";
-const doneCount = computed(() => {
-  try {
-    return items.value.filter(isDone).length;
-  } catch (e) {
-    console.error(e);
-    return 0;
-  }
-});
 const shownRows = computed(() =>
-  showCompleted.value ? items.value : items.value.filter((a) => !isDone(a)),
+  showFinished.value ? items.value : items.value.filter((a) => !isDone(a)),
 );
 const visibleColumns = computed(() => {
   const cols = ["type", "due", "desc"];
@@ -276,10 +281,18 @@ function typeInfo(a) {
 }
 
 function dueText(a) {
+  if (a.status === "sent") return "Sent, waiting for the result";
+  if (isQueuedRun(a)) return `When online, until ${formatDate(a.expires_at)}`;
   if (a.action_type === "agentupdate")
     return formatDate(getNextAgentUpdateTime());
   if (a.action_type === "schedreboot") return formatDate(a.due);
   return a.due;
+}
+
+function queuedNote(a) {
+  if (!isQueuedRun(a)) return "";
+  if (a.status === "completed") return "See the History tab";
+  return a.details?.reason ?? "";
 }
 
 function showOutput(message) {
@@ -293,14 +306,21 @@ function showOutput(message) {
   });
 }
 
+let seq = 0;
 async function reload() {
+  const mine = ++seq;
   loading.value = true;
   error.value = "";
+  // finished rows pile up, so they load on request only
+  const params = showFinished.value ? {} : { status: "open" };
   try {
-    items.value = props.agent
-      ? await logsApi.fetchAgentPendingActions(props.agent.agent_id)
-      : await logsApi.fetchPendingActions();
+    const rows = props.agent
+      ? await logsApi.fetchAgentPendingActions(props.agent.agent_id, { params })
+      : await logsApi.fetchPendingActions(params);
+    if (mine !== seq) return;
+    items.value = rows;
   } catch (e) {
+    if (mine !== seq) return;
     console.error(e);
     error.value =
       e?.response?.status === 403
@@ -310,23 +330,47 @@ async function reload() {
   loading.value = false;
 }
 
+function toggleFinished() {
+  showFinished.value = !showFinished.value;
+  reload();
+}
+
+function cancelQuestion(a) {
+  const what = `${a.description} on ${a.hostname}`;
+  if (a.status === "sent")
+    return {
+      title: "Stop waiting for the result?",
+      message: `${what} was already sent. This does not stop it on the device; it is listed as Unknown and the next queued command can start.`,
+      ok: { label: "Stop waiting", color: "negative" },
+    };
+  return {
+    title: "Cancel pending action?",
+    message: isQueuedRun(a)
+      ? `${what}. ${dueText(a)}.`
+      : `${what}, due ${dueText(a)}`,
+    ok: { label: "Cancel action", color: "negative" },
+  };
+}
+
 function confirmCancel(a) {
   $q.dialog({
-    title: "Cancel pending action?",
-    message: `${a.description} on ${a.hostname}, due ${dueText(a)}`,
+    ...cancelQuestion(a),
     cancel: { label: "Keep" },
     persistent: true,
-    ok: { label: "Cancel action", color: "negative" },
   }).onOk(async () => {
     loading.value = true;
     try {
-      toastOk(await logsApi.deletePendingAction(a.id));
-      await reload();
+      const end =
+        a.status === "sent"
+          ? logsApi.closePendingAction
+          : logsApi.deletePendingAction;
+      toastOk(await end(a.id));
       store.dispatch("refreshDashboard");
     } catch (e) {
       console.error(e);
     }
-    loading.value = false;
+    // a refused cancel means the row has changed on the server
+    await reload();
   });
 }
 
@@ -336,5 +380,15 @@ onMounted(reload);
 <style scoped>
 .pending-type-icon {
   color: var(--rmm-text-subtle);
+}
+
+.pending-command {
+  max-width: 320px;
+  overflow: hidden;
+  color: var(--rmm-text-muted);
+  font-family: var(--rmm-mono);
+  font-size: var(--rmm-fs-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 </style>
