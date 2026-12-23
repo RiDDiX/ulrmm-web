@@ -1,6 +1,6 @@
 # Web interface changelog
 
-## Unreleased
+## 2.23.12.2026 (2026-12-23)
 
 - Updates: the notes under **What changes** no longer list a version whose signed release is not published yet. A line names that version instead, and the button says **Reinstall** when the newest release is installed already
 - Updates and About: the changelog shows bold text, code and links instead of their Markdown characters
