@@ -1,5 +1,19 @@
 # Web interface changelog
 
+## 1.23.12.2026 (2026-12-23)
+
+- **Send command**, **Run script** and the bulk versions can wait for devices that are off, with an expiry. They now open for offline devices too
+- Pending actions: waiting and sent runs with their expiry, a reason when a run did not happen, and **Show finished**
+- Backups: **Restore test** in the policy, its results and screenshots on the device, and a column and a filter in the fleet
+- Backups: **Verify boot** has no time limit field any more, and says when it waits for a running restore test
+- Backups: the recovery window keeps its job list when the server does not answer for a moment and says that it is out of date. It no longer locks the key while a job reads with it
+- Backups: errors show inside the window that caused them, and a scrub of a locked point says that it needs an unlock to show its result
+- Backups: a lock without a period of its own is called **Hold lock** instead of WORM, and **Release lock** is offered only where the server allows it
+- Backups: saving a policy twice in a row no longer reports a change by somebody else
+- Backups: a push shows how many extended attributes the target folder could not hold
+- ISO builder: only base images that hold the system of the target are offered. Another Linux image was chosen before, and the build failed
+- ISO builder: images whose enrollment has expired are marked, the details show what an image was built from, and a canceled build is really stopped
+
 ## 1.22.12.2026 (2026-12-22)
 
 - Backups: **Synthetic full** is removed. Every point already restores on its own, and the extra entry took the place of a real point in the retention
