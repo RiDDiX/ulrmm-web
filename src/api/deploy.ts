@@ -238,6 +238,22 @@ export interface BaseIso {
   kind: "base" | "built";
   built_by: string;
   target: string;
+  // false once the deployment of a built image has expired or is gone
+  enrolls: boolean;
+  // built images: base image, agent and server version they were made from
+  provenance: Partial<
+    Record<
+      | "base"
+      | "base_sha256"
+      | "base_url"
+      | "agent"
+      | "agent_version"
+      | "agent_sha256"
+      | "server_version"
+      | "enroll_until",
+      string
+    >
+  >;
 }
 
 // live state of a library row that is downloading, verifying or failed
@@ -258,6 +274,29 @@ export interface IsoProgress {
 // Windows media fits Windows targets, anything else fits Linux targets
 export function isoFitsFamily(os: IsoOs, family: string) {
   return (family === "windows") === (os === "windows");
+}
+
+// what the inspection calls the media of a target group; the others have the
+// name of the group
+const GROUP_OS: Record<string, IsoOs> = {
+  rocky: "rhel",
+  alma: "rhel",
+  leap: "suse",
+  sles: "suse",
+  cachyos: "arch",
+  endeavouros: "arch",
+};
+
+// the server refuses an image that holds another system than the target
+export function isoFitsTarget(
+  os: IsoOs,
+  target: { family: string; group: string },
+) {
+  if (!isoFitsFamily(os, target.family)) return false;
+  return (
+    ["windows", "unknown", ""].includes(os) ||
+    os === (GROUP_OS[target.group] ?? target.group)
+  );
 }
 
 export type IsoMode = "seed" | "full";

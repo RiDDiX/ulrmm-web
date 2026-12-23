@@ -224,7 +224,11 @@ async function load() {
 }
 
 function remove(deployment) {
-  confirmDelete($q, "Delete deployment?").onOk(async () => {
+  confirmDelete(
+    $q,
+    `Delete deployment ${deploymentLabel(deployment)}?`,
+    `Created ${formatDate(deployment.created)}. Its links and enrollment tokens are revoked.`,
+  ).onOk(async () => {
     loading.value = true;
     try {
       notifySuccess(await removeDeployment(deployment.id));

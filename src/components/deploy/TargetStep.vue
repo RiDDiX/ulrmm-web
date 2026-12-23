@@ -413,7 +413,15 @@ function info(g: TargetGroup) {
   for (const x of g.targets)
     for (const d of x.downloads ?? []) seen.set(d.url, d);
   const downloads = [...seen.values()];
-  const urls = downloads.map((d) => d.url);
+  // the server may have taken a newer point release than the link names
+  const ids = g.targets.map((x) => x.id);
+  const urls = downloads
+    .map((d) => d.url)
+    .concat(
+      dl.library
+        .filter((i) => i.source_url && ids.includes(i.target))
+        .map((i) => i.source_url),
+    );
   return {
     downloads,
     urls,
@@ -439,6 +447,11 @@ function badge(g: TargetGroup) {
       label: `Downloading ${Math.round(dl.percent(active))}%`,
     };
   if (state === "error") return { cls: "rmm-pill--negative", label: "Error" };
+  // no public download: the image is uploaded or added by its own link
+  if (!info(g).downloads.length)
+    return dl.readyFor(g.family).length
+      ? { cls: "rmm-pill--neutral", label: "Choose from library" }
+      : { cls: "rmm-pill--neutral", label: "Upload needed" };
   return { cls: "rmm-pill--neutral", label: "Not downloaded" };
 }
 

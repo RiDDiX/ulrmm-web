@@ -217,12 +217,18 @@
     </section>
 
     <template v-if="!installer && result">
-      <q-banner v-if="generated" class="bg-info q-mb-md" role="status" rounded>
+      <q-banner
+        v-for="g in generated"
+        :key="g.path"
+        class="bg-info q-mb-md"
+        role="status"
+        rounded
+      >
         <template #avatar><q-icon name="key" /></template>
-        <div class="text-weight-medium">Generated admin password</div>
+        <div class="text-weight-medium">Generated: {{ g.label }}</div>
         <div class="deploy-line q-mt-xs">
           <code class="deploy-line__code">{{
-            showGenerated ? generated : "********************"
+            showGenerated ? g.value : "********************"
           }}</code>
           <q-btn
             flat
@@ -238,11 +244,18 @@
             no-caps
             icon="content_copy"
             label="Copy"
-            aria-label="Copy the generated admin password"
-            @click="copyOutput(generated)"
+            :aria-label="`Copy the generated ${g.label}`"
+            @click="copyOutput(g.value)"
           />
         </div>
-        <div class="deploy-field__note q-mt-xs">
+        <div
+          v-if="g.path.startsWith('luks')"
+          class="deploy-field__note q-mt-xs"
+        >
+          Shown once and stored nowhere. Save it now: the device asks for it at
+          every start, and without it the disk cannot be opened.
+        </div>
+        <div v-else class="deploy-field__note q-mt-xs">
           Shown once and stored nowhere: it is only in the files you download
           now. LAPS takes the account over after enrollment when it is on for
           the site.
@@ -384,6 +397,7 @@ import {
   retryAfterStepUp,
   verifiedCommand,
   windowsCommand,
+  type GeneratedSecret,
 } from "@/utils/deploy";
 import {
   downloadSeedIso,
@@ -406,7 +420,7 @@ const props = defineProps<{
   target: Target | null;
   profile: Record<string, unknown>;
   result: RenderResult | null;
-  generated: string;
+  generated: GeneratedSecret[];
 }>();
 
 const $q = useQuasar();

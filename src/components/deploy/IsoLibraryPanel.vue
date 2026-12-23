@@ -3,9 +3,15 @@
 
 <template>
   <div class="q-gutter-y-md">
-    <q-banner v-if="error" class="bg-negative" role="alert" rounded dense>
+    <q-banner
+      v-if="error || loadError"
+      class="bg-negative"
+      role="alert"
+      rounded
+      dense
+    >
       <template #avatar><q-icon name="error_outline" /></template>
-      {{ error }}
+      {{ error || loadError }}
     </q-banner>
 
     <section class="rmm-card" aria-labelledby="iso-add-title">
@@ -209,7 +215,14 @@
             dense
             square
             :label="cell.row.kind === 'built' ? 'Built' : 'Base'"
-          />
+          >
+            <q-tooltip v-if="cell.row.provenance.base">{{
+              madeFrom(cell.row)
+            }}</q-tooltip>
+          </q-chip>
+          <span v-if="cell.row.provenance.base" class="sr-only">{{
+            madeFrom(cell.row)
+          }}</span>
         </q-td>
       </template>
       <template #body-cell-os="cell">
@@ -255,6 +268,35 @@
           <span v-if="cell.row.error" class="sr-only">{{
             cell.row.error
           }}</span>
+          <q-chip
+            v-if="!cell.row.enrolls"
+            dense
+            square
+            color="warning"
+            text-color="black"
+            label="token expired"
+          >
+            <q-tooltip
+              >Devices installed from this image cannot enroll any more. Build a
+              new one.</q-tooltip
+            >
+          </q-chip>
+          <q-chip
+            v-if="
+              cell.row.kind === 'base' &&
+              cell.row.status === 'ready' &&
+              !cell.row.expected_sha256
+            "
+            dense
+            square
+            outline
+            label="checksum not compared"
+          >
+            <q-tooltip
+              >No checksum of the publisher was given. Compare the SHA-256
+              yourself.</q-tooltip
+            >
+          </q-chip>
         </q-td>
       </template>
       <template #body-cell-actions="cell">
@@ -337,6 +379,18 @@ const emit = defineEmits<{ changed: []; build: [] }>();
 const $q = useQuasar();
 const store = useStore();
 
+function madeFrom({ provenance: p }: BaseIso) {
+  return [
+    `Made from ${p.base}`,
+    p.agent_version ? `agent ${p.agent_version}` : "no agent inside",
+    `server ${p.server_version}`,
+    p.enroll_until &&
+      `enrolls until ${store.getters.formatDate(p.enroll_until)}`,
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
+
 const STATUS_COLOR = {
   downloading: "info",
   verifying: "info",
@@ -362,6 +416,8 @@ const rows = ref<BaseIso[]>([]);
 const kind = ref<"all" | BaseIso["kind"]>("all");
 const loading = ref(false);
 const error = ref("");
+// apart from error: a reload that works must not hide why an action failed
+const loadError = ref("");
 const filename = ref("");
 const url = ref("");
 const sha = ref("");
@@ -427,12 +483,12 @@ async function load(quiet = false) {
   if (!quiet) loading.value = true;
   try {
     rows.value = await fetchIsoLibrary();
-    error.value = "";
+    loadError.value = "";
     const sig = rows.value.map((i) => `${i.id}:${i.status}`).join();
     if (seen !== undefined && sig !== seen) emit("changed");
     seen = sig;
   } catch (e) {
-    error.value = await failureText(e);
+    loadError.value = await failureText(e);
   }
   loading.value = false;
   if (!gone && pending(rows.value)) timer = setTimeout(() => load(true), 3000);
@@ -441,19 +497,24 @@ async function load(quiet = false) {
 // one guarded call for every action that ends with a reload
 async function run(task: () => Promise<unknown>, done: string) {
   error.value = "";
+  let ok = false;
   try {
     await task();
     notifySuccess(done);
+    ok = true;
   } catch (e) {
     error.value = await failureText(e);
   }
   await load(true);
+  return ok;
 }
 
 async function addFile() {
   busy.value = "file";
-  await run(() => addIso({ filename: filename.value.trim() }), "Image added");
-  filename.value = "";
+  if (
+    await run(() => addIso({ filename: filename.value.trim() }), "Image added")
+  )
+    filename.value = "";
   busy.value = "";
 }
 
@@ -462,13 +523,12 @@ async function addUrl() {
   if (!/^https:\/\//i.test(url.value.trim()) || !shaOk.value || busy.value)
     return;
   busy.value = "url";
-  await run(
+  const ok = await run(
     () =>
       addIso({ url: url.value.trim(), sha256: sha.value.trim() || undefined }),
     "Download started",
   );
-  url.value = "";
-  sha.value = "";
+  if (ok) url.value = sha.value = "";
   busy.value = "";
 }
 
@@ -480,7 +540,7 @@ async function scan() {
 
 async function verify(row: BaseIso) {
   working.value = row.id;
-  await run(() => verifyIso(row.id), `${row.name} checked`);
+  await run(() => verifyIso(row.id), `Checking ${row.name}`);
   working.value = null;
 }
 

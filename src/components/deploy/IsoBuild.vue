@@ -31,7 +31,11 @@
       />
 
       <q-card
-        v-if="!candidates.length && !shown"
+        v-if="
+          !candidates.length &&
+          shown?.status !== 'downloading' &&
+          shown?.status !== 'verifying'
+        "
         flat
         bordered
         class="q-pa-md column q-gutter-y-sm"
@@ -43,8 +47,8 @@
           <div class="text-h6">Base image missing</div>
         </div>
         <div class="rmm-muted">
-          No ready {{ isWindows ? "Windows" : "Linux" }} image in the library.
-          Download one now; the server fetches and verifies it.
+          No ready image of {{ target.label }} in the library. Download one now;
+          the server compares it with the checksum, if there is one.
         </div>
         <q-select
           v-if="downloads.length"
@@ -110,7 +114,7 @@
               color="primary"
               icon="refresh"
               label="Retry"
-              @click="dl.retry(shown.id)"
+              @click="act(dl.retry(shown.id))"
             />
           </div>
         </template>
@@ -147,14 +151,14 @@
             v-model="autoQueue"
             label="Build the ISO automatically when the download finishes"
           />
-          <div>
+          <div v-if="shown.status === 'downloading'">
             <q-btn
               flat
               no-caps
               color="negative"
               icon="close"
               label="Cancel"
-              @click="dl.cancel(shown.id)"
+              @click="act(dl.cancel(shown.id))"
             />
           </div>
         </template>
@@ -241,10 +245,28 @@
         />
         <div class="text-caption rmm-muted q-mt-xs" aria-live="polite">
           <template v-if="status.state === 'done'">Build finished.</template>
+          <template v-else-if="lost"
+            >No answer from the server, trying again: {{ lost }}</template
+          >
           <template v-else
             >{{ Math.round(status.pct) }}% · {{ status.text }}</template
           >
+          <template v-if="resumed">
+            This is an earlier build. Settings changed since then are not in it;
+            build again to use them.</template
+          >
         </div>
+        <q-btn
+          v-if="building"
+          flat
+          no-caps
+          color="negative"
+          icon="close"
+          label="Cancel build"
+          :loading="busy === 'discard'"
+          :disable="!!busy"
+          @click="cancelBuild"
+        />
       </div>
 
       <div v-if="status?.state === 'done'" class="deploy-detail">
@@ -318,13 +340,13 @@ import { fmtEta, fmtRate, useIsoDownloads } from "@/stores/isoDownloads";
 import { fmtBytes } from "@/utils/format";
 import { copyOutput, isWebUrl } from "@/utils/helpers";
 import { notifySuccess } from "@/utils/notify";
-import { failureText, retryAfterStepUp } from "@/utils/deploy";
+import { failedResponse, failureText, retryAfterStepUp } from "@/utils/deploy";
 import {
   buildIso,
   discardIsoJob,
   fetchIsoJob,
   isoDownloadLink,
-  isoFitsFamily,
+  isoFitsTarget,
   planIso,
   type BaseIso,
   type IsoJob,
@@ -347,23 +369,31 @@ const planError = ref("");
 
 const job = ref("");
 const status = ref<IsoJob | null>(null);
+// the shown build was started before this page or step was opened
+const resumed = ref(false);
 const failure = ref("");
+const lost = ref("");
 const busy = ref<"" | "build" | "download" | "discard">("");
 let timer: ReturnType<typeof setTimeout> | undefined;
 let gone = false;
 let planSeq = 0;
 
-// Windows media for Windows targets, anything else for Linux targets; built
-// images are never a base
+// media that holds the system of the target; built images are never a base
 const candidates = computed(() =>
-  library.value.filter(
-    (i) =>
-      i.status === "ready" &&
-      i.kind === "base" &&
-      isoFitsFamily(i.os, props.target.family),
-  ),
+  library.value
+    .filter(
+      (i) =>
+        i.status === "ready" &&
+        i.kind === "base" &&
+        isoFitsTarget(i.os, props.target),
+    )
+    // the image this target was downloaded for comes first
+    .sort((a, b) => Number(sameTarget(b)) - Number(sameTarget(a))),
 );
-const isWindows = computed(() => props.target.family === "windows");
+const sameTarget = (i: BaseIso) =>
+  i.target === props.target.id ||
+  i.target.startsWith(props.target.group + "-") ||
+  downloads.value.some((d) => d.url === i.source_url);
 const downloads = computed(() => props.target.downloads ?? []);
 const mirror = ref("");
 const customUrl = ref("");
@@ -397,10 +427,7 @@ const watchedUrls = computed(() => [
 ]);
 // a row has no os before inspection, so match the target it was started for
 const sameOs = (i: BaseIso) =>
-  (i.os && isoFitsFamily(i.os, props.target.family)) ||
-  i.target === props.target.id ||
-  i.target.startsWith(props.target.group + "-") ||
-  downloads.value.some((d) => d.url === i.source_url);
+  (i.os && isoFitsTarget(i.os, props.target)) || sameTarget(i);
 const active = computed(() => dl.activeFor(watchedUrls.value));
 const failedRow = computed(() =>
   library.value.find(
@@ -420,6 +447,24 @@ const shown = computed(
       : undefined),
 );
 const waiting = computed(() => !!active.value && !candidates.value.length);
+// the download on screen; its image is the one to build with
+const watchedId = ref<number | null>(null);
+watch(
+  () => active.value?.id,
+  (id) => {
+    if (id != null) watchedId.value = id;
+  },
+  { immediate: true },
+);
+
+async function act(request: Promise<unknown>) {
+  failure.value = "";
+  try {
+    await request;
+  } catch (e) {
+    failure.value = await failureText(e);
+  }
+}
 
 async function startDownload() {
   starting.value = true;
@@ -472,9 +517,14 @@ async function loadPlan() {
   }
 }
 
+// a reload of the page finds the running build again
+const JOB_KEY = "ulrmm-iso-job";
+
 function reset() {
   clearTimeout(timer);
   job.value = "";
+  resumed.value = false;
+  sessionStorage.removeItem(JOB_KEY);
   status.value = null;
   failure.value = "";
 }
@@ -489,8 +539,17 @@ async function poll(id: string) {
       failure.value = next.error || "The build failed.";
     else if (next.state !== "done" && !gone)
       timer = setTimeout(() => poll(id), 1500);
+    lost.value = "";
   } catch (e) {
-    if (job.value === id) failure.value = await failureText(e);
+    if (job.value !== id) return;
+    // the build goes on without the page, only a missing record ends it
+    if ((await failedResponse(e))?.status === 404) {
+      reset();
+      failure.value = "The build is gone. Check the image library.";
+    } else if (!gone) {
+      lost.value = await failureText(e);
+      timer = setTimeout(() => poll(id), 5000);
+    }
   }
 }
 
@@ -505,6 +564,14 @@ async function build() {
       () => ensureConsoleStepUp($q),
     );
     job.value = started.job;
+    sessionStorage.setItem(
+      JOB_KEY,
+      JSON.stringify({
+        job: started.job,
+        target: props.target.id,
+        deployment: props.request.deployment,
+      }),
+    );
     poll(started.job);
   } catch (e) {
     failure.value = await failureText(e);
@@ -532,10 +599,22 @@ async function download() {
   busy.value = "";
 }
 
+async function cancelBuild() {
+  busy.value = "discard";
+  try {
+    await discardIsoJob(job.value);
+    reset();
+    notifySuccess("Build cancelled");
+  } catch (e) {
+    failure.value = await failureText(e);
+  }
+  busy.value = "";
+}
+
 // removes the image from the library and the server as well
 function discard() {
   $q.dialog({
-    title: "Discard the ISO?",
+    title: `Discard ${status.value?.name || "the ISO"}?`,
     message: "The image is removed from the library and from the server.",
     cancel: true,
     ok: { color: "negative", label: "Discard" },
@@ -565,19 +644,31 @@ watch(
 watch(
   candidates,
   (now, before) => {
-    if (!selected.value) baseId.value = now[0]?.id ?? null;
-    if (
-      autoQueue.value &&
-      now.length > (before?.length ?? 0) &&
-      !building.value
-    ) {
+    const added = now.find((i) => i.id === watchedId.value);
+    if (added && !before?.some((i) => i.id === added.id))
+      baseId.value = added.id;
+    else if (!selected.value) baseId.value = now[0]?.id ?? null;
+    if (added && autoQueue.value && !building.value) {
       autoQueue.value = false;
       build();
     }
   },
   { immediate: true },
 );
+function resume() {
+  const saved = JSON.parse(sessionStorage.getItem(JOB_KEY) || "null");
+  if (
+    saved?.target !== props.target.id ||
+    saved.deployment !== props.request.deployment
+  )
+    return;
+  resumed.value = true;
+  job.value = saved.job;
+  poll(saved.job);
+}
+
 onMounted(dl.refresh);
+onMounted(resume);
 onBeforeUnmount(() => {
   gone = true;
   clearTimeout(timer);

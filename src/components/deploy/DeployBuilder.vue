@@ -176,11 +176,12 @@ import {
   generatePassword,
   getPath,
   maxEnrollmentsParam,
-  passwordToGenerate,
+  passwordsToGenerate,
   policyFields,
   retryAfterStepUp,
   serverErrors,
   setPath,
+  type GeneratedSecret,
   type ScopeState,
   type TargetState,
 } from "@/utils/deploy";
@@ -250,8 +251,7 @@ const profile = ref<Record<string, unknown>>({});
 const fieldErrors = ref<Record<string, string>>({});
 const otherErrors = ref<string[]>([]);
 const result = ref<RenderResult | null>(null);
-const generated = ref("");
-let generatedPath = "";
+const generated = ref<GeneratedSecret[]>([]);
 
 const nextLabel = computed(() => {
   if (step.value === 1 && scope.mode === "new") return "Save and continue";
@@ -337,7 +337,7 @@ watch(
     fieldErrors.value = {};
     otherErrors.value = [];
     result.value = null;
-    generated.value = "";
+    generated.value = [];
   },
 );
 
@@ -429,13 +429,13 @@ async function renderPreview(): Promise<boolean> {
 
   // the server only sees a password given here, so preview and download
   // carry the same one; one the user changed since is not news any more
-  if (getPath(profile.value, generatedPath) !== generated.value)
-    generated.value = "";
-  const missing = passwordToGenerate(target, profile.value);
-  if (missing) {
-    generated.value = generatePassword();
-    generatedPath = missing.path;
-    setPath(profile.value, missing.path, generated.value);
+  generated.value = generated.value.filter(
+    (g) => getPath(profile.value, g.path) === g.value,
+  );
+  for (const { path, label } of passwordsToGenerate(target, profile.value)) {
+    const value = generatePassword();
+    generated.value.push({ path, label, value });
+    setPath(profile.value, path, value);
   }
 
   fieldErrors.value = {};
@@ -480,7 +480,7 @@ async function next() {
 
 function back() {
   // the generated password is shown once, after the render that made it
-  if (step.value === 4) generated.value = "";
+  if (step.value === 4) generated.value = [];
   step.value -= 1;
 }
 

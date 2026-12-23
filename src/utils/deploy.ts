@@ -332,8 +332,9 @@ const CAPABILITY_RULES: [string, RegExp][] = [
 
 const SECRET =
   /pass(word|phrase)|secret|token|reg(istration)?_?code|product_?key/;
-// the admin account password the builder generates when it is left empty
-const GENERATED = /(^|[._])(admin|user|account)[._]password$|^password$/;
+// the secrets the builder generates when they are left empty
+const GENERATED =
+  /(^|[._])(admin|user|account)[._]password$|^password$|^luks[._]passphrase$/;
 
 export type FieldKind =
   | "bool"
@@ -585,13 +586,13 @@ function fieldShown(
   });
 }
 
-// the empty password the builder generates on Next; one show_if hides stays
+// the empty passwords the builder generates on Next; one show_if hides stays
 // empty
-export const passwordToGenerate = (
+export const passwordsToGenerate = (
   target: Target,
   profile: Record<string, unknown>,
 ) =>
-  policyFields(target).find(
+  policyFields(target).filter(
     (f) => f.generate && fieldShown(f, profile) && !getPath(profile, f.path),
   );
 
@@ -721,6 +722,12 @@ export function listFromText(text: string, numeric: boolean): unknown[] {
 const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
 // bytes at or above this would favour the first letters
 const UNBIASED = 256 - (256 % ALPHABET.length);
+
+export interface GeneratedSecret {
+  path: string;
+  label: string;
+  value: string;
+}
 
 export function generatePassword(
   length = 20,
