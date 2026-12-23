@@ -44,6 +44,7 @@ const FIELD_LABELS = {
   alert_failures: "Failures before an alert",
   exclude_paging_files: "Leave out paging files",
   vss_writer_failure: "When a VSS writer fails",
+  restore_test_days: "Restore test",
 };
 
 // keys without a label, such as the policy body's own, read as words
@@ -87,6 +88,7 @@ export const GROUPS = [
     label: "Retention and quota",
     keys: ["keep_last", "hold_days", "gfs", "quota_bytes"],
   },
+  { label: "Restore test", keys: ["restore_test_days"] },
   { label: "Hooks", keys: ["hooks"] },
   {
     label: "While a backup runs",
@@ -124,6 +126,7 @@ export const DEFAULTS = {
   hold_days: 7,
   gfs: { hourly: 0, daily: 0, weekly: 0, monthly: 0, yearly: 0 },
   quota_bytes: 0,
+  restore_test_days: 0,
   volumes: [],
   auto_setup: "safe",
   hooks: [],
@@ -147,6 +150,7 @@ export const NUMBERS = {
   catch_up_delay_minutes: [0, 1440, "min"],
   keep_last: [0, 365, "points"],
   hold_days: [0, 3650, "days"],
+  restore_test_days: [0, 90, "days"],
   pause_max_minutes: [0, 240, "min"],
   rpo_hours: [0, 8760, "h"],
   alert_failures: [1, 100, "runs"],
@@ -196,6 +200,8 @@ export const HINTS = {
   keep_last: "Newest verified points to keep, 0 = rely on the tiers",
   hold_days:
     "Days a verified point is locked against deletion and retention, 0 = no lock; set once, later changes never shorten it",
+  restore_test_days:
+    "Starts the newest point in an isolated virtual machine on the server every so many days, 0 = off",
   pause_max_minutes:
     "How long a run may pause for network or battery, 0 = no pause",
   rpo_hours: "Alert when no point is newer, 0 = derived from the schedule",
@@ -837,7 +843,70 @@ export const ALERT_KINDS = {
   target_unreachable: "Target unreachable",
   hook_suspended: "Hook suspended",
   suspicious: "Abnormal change",
+  restore_test_failed: "Restore test failed",
 };
+
+const RESTORE_TEST = {
+  passed: { label: "Passed", cls: "rmm-pill--positive" },
+  failed: { label: "Failed", cls: "rmm-pill--negative" },
+  inconclusive: { label: "Inconclusive", cls: "rmm-pill--warning" },
+  not_possible: { label: "Not possible", cls: "rmm-pill--neutral" },
+};
+// null while the setting is off and no test ever ran
+export function restoreTestState(test, days = 0) {
+  if (test)
+    return (
+      RESTORE_TEST[test.result] ?? {
+        label: test.result,
+        cls: "rmm-pill--neutral",
+      }
+    );
+  return days > 0
+    ? { label: "Not tested yet", cls: "rmm-pill--neutral" }
+    : null;
+}
+
+const TEST_REASONS = {
+  started: "The system started.",
+  no_boot_loader: "The firmware found nothing to start.",
+  no_init: "The system files that start the system are missing.",
+  no_signal: "The system gave no sign of a finished start.",
+  restarts: "The system restarted again and again.",
+  stopped: "The virtual machine ended before the system started.",
+  restore_error:
+    "The disk could not be rebuilt. A real restore would stop here too.",
+  damaged_block: "A block of this point is damaged.",
+  too_slow:
+    "The time limit was reached while the system was still being prepared or loading.",
+  locked:
+    "The server does not hold the key of this backup. Use Verify boot while the key is unlocked.",
+  encrypted: "The disk asks for a passphrase at start.",
+  method:
+    "This kind of backup cannot be started directly. Test it with a real restore.",
+  architecture:
+    "The device has another processor type than the virtual machine.",
+  storage: "The backup storage could not be reached.",
+  missing_tools: "The server lacks programs for this test.",
+  no_kvm: "The server needs hardware virtualization (KVM) to start Windows.",
+  storage_driver:
+    "Windows needs the storage driver of its own hardware, which the virtual machine does not have.",
+  stop_code: "Windows stopped with a stop code.",
+  recovery: "Windows did not start; its recovery environment did.",
+  ram_disk:
+    "The boot manager started a small system from memory instead of Windows: a waiting feature update or a recovery environment.",
+  other_system: "The system disk also holds a Linux system.",
+  no_space: "The server has too little free disk space for this test.",
+  no_memory: "The server has too little free memory for this test.",
+  server_error: "The test stopped because of an error on the server.",
+  interrupted: "The test was interrupted on the server.",
+};
+// the server words its results itself; the fleet answer leaves the detail out
+// and a rebuild error is only the bare message
+export function restoreTestText({ reason, detail }) {
+  if (reason === "restore_error" && detail)
+    return `${TEST_REASONS.restore_error} ${detail}`;
+  return detail || TEST_REASONS[reason] || "";
+}
 
 // the per-device review of an assigned policy: an error or a device that
 // cannot back up is not ready, the reason says why
@@ -909,11 +978,11 @@ export function policyDraft(policy, { agentId = "", config = {} } = {}) {
   };
 }
 
-// the device tab reloads on its own while settings wait for the device and
-// while a point waits for its run, which the agent's claim creates
+// the device tab reloads on its own while settings wait for the device, while
+// a restore test runs and while a point waits for its run, which the agent's claim creates
 export function needsReload(info) {
   if (!info) return false;
-  if (info.sync?.state === "pending") return true;
+  if (info.sync?.state === "pending" || info.restore_test_running) return true;
   return (
     !info.active_run &&
     (info.images ?? []).some((image) =>
@@ -1028,11 +1097,16 @@ export function deletePointPrompt(image, formatDate, delayHours = null) {
   };
 }
 
-// a hold lock still running, an abnormal change nobody acknowledged yet
-export const pointMarks = (image, now = Date.now()) => ({
-  locked: !!image.locked_until && Date.parse(image.locked_until) > now,
-  suspicious: !!image.suspicious_at && !image.acknowledged_at,
-});
+// a lock still running (worm: set by the storage options, which always name a
+// lock mode, else by hold_days), an abnormal change nobody acknowledged yet
+export function pointMarks(image, now = Date.now()) {
+  const locked = !!image.locked_until && Date.parse(image.locked_until) > now;
+  return {
+    locked,
+    worm: locked && image.storage_v2?.lock_days > 0,
+    suspicious: !!image.suspicious_at && !image.acknowledged_at,
+  };
+}
 
 const REFUSALS = {
   PROTECTED:

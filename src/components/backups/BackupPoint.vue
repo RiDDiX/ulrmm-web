@@ -73,9 +73,7 @@ const isFiles = computed(() => props.row.native?.method === FILES_METHOD);
         >
         <span v-if="verified" class="sr-only">Verified</span>
         <span v-if="marks.locked" class="point-type lock"
-          ><q-icon name="lock" />{{
-            row.storage_v2?.lock_mode ? "WORM locked" : "Hold lock"
-          }}
+          ><q-icon name="lock" />{{ marks.worm ? "WORM locked" : "Hold lock" }}
           <q-tooltip>Locked until {{ formatDate(row.locked_until) }}</q-tooltip>
         </span>
         <span v-if="row.storage_v2?.mode === 'zk'" class="point-type"
@@ -193,7 +191,7 @@ const isFiles = computed(() => props.row.native?.method === FILES_METHOD);
                   : "Central escrow"
               }}
               · {{ row.storage_v2.dedup_scope }} deduplication
-              <template v-if="marks.locked">
+              <template v-if="marks.worm">
                 · {{ row.storage_v2.lock_mode }} lock</template
               >
             </div>

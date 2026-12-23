@@ -5,7 +5,8 @@
 import { computed, ref } from "vue";
 import { useStore } from "vuex";
 import { durationText, fmtBytes, relativeTime, NO_VALUE } from "@/utils/format";
-import { pointTime, scheduleSummary } from "./backups";
+import { pointTime, restoreTestState, scheduleSummary } from "./backups";
+import { activeJob } from "./recovery";
 import HelpTip from "@/components/ui/HelpTip.vue";
 
 const props = defineProps({
@@ -19,7 +20,14 @@ const props = defineProps({
   writable: Boolean,
   error: Boolean,
 });
-const emit = defineEmits(["queue", "restore", "settings", "verify", "refresh"]);
+const emit = defineEmits([
+  "queue",
+  "restore",
+  "settings",
+  "verify",
+  "refresh",
+  "tests",
+]);
 const store = useStore();
 const formatDate = computed(() => store.getters.formatDate);
 const latest = computed(() => props.summary.latest);
@@ -45,13 +53,30 @@ const next = computed(() => {
     ? scheduleSummary(fields.schedule.value)
     : "Not scheduled";
 });
+// the test names its own point: a newer one is not shown as tested
+const restoreTest = computed(() => {
+  const { restore_tests: tests, restore_test_running: running } = props.info;
+  if (running) return "running";
+  const test = tests?.[0];
+  const state = restoreTestState(
+    test,
+    props.info.effective?.fields?.restore_test_days?.value,
+  );
+  if (!state) return "";
+  return test
+    ? `${state.label}, point of ${formatDate.value(test.point_at)}`
+    : state.label;
+});
 const check = computed(() => {
   if (!latest.value) return { label: "Pending", color: "neutral" };
   if (props.verification?.warning)
     return { label: "Warning", color: "warning" };
   if (props.verification?.boot === "boot_verified")
     return { label: "Boot verified", color: "positive" };
-  if (props.verification?.boot)
+  if (
+    props.verification?.boot &&
+    activeJob({ status: props.verification.boot })
+  )
     return { label: "Boot pending", color: "neutral" };
   if (storage.value?.mode === "zk")
     return { label: "Key required", color: "neutral" };
@@ -245,6 +270,14 @@ const evidenceLabel = computed(() =>
       <span v-else class="caption">{{
         latest ? relativeTime(latest.verified_at) : NO_VALUE
       }}</span>
+      <button
+        v-if="restoreTest"
+        type="button"
+        class="rmm-link caption"
+        @click="emit('tests')"
+      >
+        Restore test: {{ restoreTest }}
+      </button>
     </section>
   </div>
 </template>

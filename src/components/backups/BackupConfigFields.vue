@@ -92,6 +92,10 @@ function groupSummary(keys) {
   const values = props.modelValue;
   if (keys.includes("schedule")) return scheduleSummary(values.schedule);
   if (keys.includes("throttle")) return valueText("throttle", values.throttle);
+  if (keys.includes("restore_test_days"))
+    return values.restore_test_days > 0
+      ? `Every ${values.restore_test_days === 1 ? "day" : `${values.restore_test_days} days`}`
+      : "Off";
   if (keys.includes("hooks"))
     return values.hooks?.length ? values.hooks.length + " configured" : "None";
   if (keys.includes("target"))

@@ -21,6 +21,7 @@ import { useAgentTab } from "@/components/agents/useAgentTab";
 import BackupConfigFields from "@/components/backups/BackupConfigFields.vue";
 import BackupPolicyDialog from "@/components/backups/BackupPolicyDialog.vue";
 import BackupReadiness from "@/components/backups/BackupReadiness.vue";
+import BackupRestoreTests from "@/components/backups/BackupRestoreTests.vue";
 import { useStore } from "vuex";
 import BackupRecovery from "@/components/backups/BackupRecovery.vue";
 import BackupStorage from "@/components/backups/BackupStorage.vue";
@@ -688,6 +689,7 @@ function acknowledge(image) {
         @refresh="refresh"
         @restore="recover"
         @settings="showSection('policy')"
+        @tests="showSection('diagnostics')"
         @verify="
           recover(
             $event,
@@ -876,8 +878,8 @@ function acknowledge(image) {
             <q-btn
               v-if="
                 store.state.is_superuser &&
-                pointMarks(row).locked &&
-                row.storage_v2?.lock_mode === 'governance'
+                pointMarks(row).worm &&
+                row.storage_v2.lock_mode === 'governance'
               "
               dense
               no-caps
@@ -1028,6 +1030,15 @@ function acknowledge(image) {
               </q-item-section>
             </q-item>
           </q-list>
+
+          <BackupRestoreTests
+            v-if="info.restore_tests"
+            :agent-id="selectedAgent"
+            :tests="info.restore_tests"
+            :running="info.restore_test_running"
+            :days="info.effective?.fields?.restore_test_days?.value"
+            :can-restore="info.can_restore"
+          />
 
           <div class="support-grid">
             <BackupReadiness

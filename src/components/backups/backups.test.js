@@ -1143,7 +1143,11 @@ describe("point protection", () => {
   });
   it("marks a running lock and an open abnormal change", () => {
     const now = Date.parse("2026-12-14T12:00:00Z");
-    expect(pointMarks({}, now)).toEqual({ locked: false, suspicious: false });
+    expect(pointMarks({}, now)).toEqual({
+      locked: false,
+      worm: false,
+      suspicious: false,
+    });
     expect(
       pointMarks(
         {
@@ -1154,7 +1158,7 @@ describe("point protection", () => {
         },
         now,
       ),
-    ).toEqual({ locked: true, suspicious: true });
+    ).toEqual({ locked: true, worm: false, suspicious: true });
     expect(
       pointMarks(
         {
@@ -1165,6 +1169,17 @@ describe("point protection", () => {
         now,
       ),
     ).toMatchObject({ locked: false, suspicious: false });
+  });
+  it("calls only a running lock with WORM days WORM", () => {
+    const now = Date.parse("2026-12-14T12:00:00Z");
+    const worm = (locked_until, lock_days) =>
+      pointMarks(
+        { locked_until, storage_v2: { lock_mode: "governance", lock_days } },
+        now,
+      ).worm;
+    expect(worm("2026-12-20T00:00:00Z", 30)).toBe(true);
+    expect(worm("2026-12-20T00:00:00Z", 0)).toBe(false);
+    expect(worm("2026-12-01T00:00:00Z", 30)).toBe(false);
   });
   it("a 409 with a reason reads as a sentence, other errors do not", () => {
     const refused = (reason, detail = "server text") => ({

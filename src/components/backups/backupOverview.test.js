@@ -42,7 +42,7 @@ const point = {
   raw_size: 9000,
   size: 3000,
   locked_until: "2027-01-01T00:00Z",
-  storage_v2: { mode: "escrow", lock_mode: "compliance" },
+  storage_v2: { mode: "escrow", lock_mode: "compliance", lock_days: 30 },
 };
 const run = {
   id: "r1",
@@ -158,6 +158,24 @@ describe("device backup overview", () => {
     ).toContain("Warning");
   });
 
+  it("leaves scheduled restore tests to their own line", () => {
+    const test = { action: "boot", status: "boot_timeout", scheduled: true };
+    expect(verificationSummary([test])).toMatchObject({
+      boot: undefined,
+      warning: false,
+    });
+    const manual = {
+      action: "boot",
+      status: "boot_verified",
+      result: { screenshot: "x" },
+    };
+    expect(verificationSummary([test, manual])).toMatchObject({
+      boot: "boot_verified",
+      preview: true,
+      warning: false,
+    });
+  });
+
   it("reports a pending boot only while a boot job exists", async () => {
     const queued = await overview(
       info,
@@ -172,7 +190,7 @@ describe("device backup overview", () => {
   it("keeps locked zero-knowledge operations and hashes out of the overview", async () => {
     const row = {
       ...point,
-      storage_v2: { mode: "zk", lock_mode: "compliance" },
+      storage_v2: { mode: "zk", lock_mode: "compliance", lock_days: 30 },
       raw_sha256: "secret hash",
     };
     const html = await overview({ ...info, images: [row] });
@@ -184,6 +202,16 @@ describe("device backup overview", () => {
     expect(card).toContain('aria-expanded="false"');
     expect(card).not.toContain("secret hash");
     expect(card).not.toContain("Passphrase");
+  });
+
+  it("calls a lock without WORM days a hold", async () => {
+    const row = {
+      ...point,
+      storage_v2: { mode: "escrow", lock_mode: "governance", lock_days: 0 },
+    };
+    const card = await render(BackupPoint, { row, now });
+    expect(card).toContain("Hold lock");
+    expect(card).not.toContain("WORM");
   });
 
   it("keeps an empty device unprotected and disables restore", async () => {

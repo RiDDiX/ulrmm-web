@@ -7,19 +7,22 @@ import { openURL, useQuasar } from "quasar";
 import { useStore } from "vuex";
 import { endpoint } from "@/api/http";
 import { fetchAgents } from "@/api/agents";
-import { fmtBytes, NO_VALUE } from "@/utils/format";
+import { durationText, fmtBytes, NO_VALUE } from "@/utils/format";
 import { isWebUrl } from "@/utils/helpers";
 import { notifySuccess } from "@/utils/notify";
 import { serverErrors, stepUpCall } from "@/components/vault/stepUp";
 import {
   activeJob,
   artifactJob,
+  jobColor,
+  jobText,
   recoveryRequest,
   saveRecovery,
   skippedPercent,
   timeLeft,
 } from "./recovery";
 import { verificationSummary } from "./backupOverview";
+import BackupScreenshot from "./BackupScreenshot.vue";
 import BackupStorage from "./BackupStorage.vue";
 
 const props = defineProps({
@@ -37,6 +40,7 @@ const show = ref(false),
   busy = ref(false),
   error = ref(""),
   notice = ref(""),
+  stale = ref(""),
   expires = ref(""),
   left = ref("");
 const parts = ref([]),
@@ -51,7 +55,6 @@ const nodes = ref([]),
 const preview = ref(null);
 const jobs = ref([]),
   profiles = ref([]),
-  timeout = ref(90),
   format = ref("qcow2"),
   push = ref(false);
 const drivers = ref([]),
@@ -108,14 +111,18 @@ const columns = [
   },
   { name: "owner", label: "UID / GID", field: (r) => r.uid + " / " + r.gid },
 ];
-let controller,
+const working = computed(() => jobs.value.some(activeJob));
+let controller = new AbortController(),
   timer,
   expiry,
   again,
+  asked = 0,
   generation = 0;
 function reset() {
   generation++;
-  controller?.abort();
+  asked++;
+  controller.abort();
+  controller = new AbortController();
   clearTimeout(timer);
   clearInterval(expiry);
   parts.value = [];
@@ -128,7 +135,8 @@ function reset() {
   selected.value = [];
   pair.value = null;
   push.value = false;
-  path.value = query.value = error.value = notice.value = "";
+  path.value = query.value = "";
+  error.value = notice.value = stale.value = "";
   expires.value = left.value = "";
   partition.value = 0;
   step.value = 1;
@@ -139,6 +147,10 @@ function reset() {
 }
 onBeforeUnmount(closeSession);
 
+function fail(e) {
+  if (e.response?.status === 423) reset();
+  error.value = e.response ? serverErrors(e).message : e.message;
+}
 async function run(action) {
   if (busy.value) return;
   const epoch = generation;
@@ -148,8 +160,7 @@ async function run(action) {
     await action();
   } catch (e) {
     if (e.name === "AbortError" || epoch !== generation) return;
-    if (e.response?.status === 423) reset();
-    error.value = e.response ? serverErrors(e).message : e.message;
+    fail(e);
   } finally {
     if (generation === epoch) busy.value = false;
   }
@@ -158,12 +169,13 @@ async function request(action, data = {}, config = {}, prompt = true) {
   const url = action.startsWith("/")
     ? action
     : "/" + props.row.id + "/" + action + "/";
+  const { signal } = controller;
   const send = async (opts) => {
     try {
       return await api.post(url, data, {
         ...opts,
         ...config,
-        signal: controller?.signal,
+        signal,
       });
     } catch (e) {
       const body = e.response?.data;
@@ -182,24 +194,37 @@ async function request(action, data = {}, config = {}, prompt = true) {
 }
 async function refresh(prompt = true) {
   clearTimeout(timer);
-  const data = await request("jobs", {}, {}, prompt);
-  if (!data || !show.value) return;
-  jobs.value = data.jobs;
-  if (props.initialTab === "preview" && preview.value === null)
-    preview.value =
-      jobs.value.find((job) => job.action === "boot")?.id ?? false;
-  if (props.row.storage_v2?.mode !== "zk")
-    emit("verification", verificationSummary(data.jobs));
-  profiles.value = data.profiles;
-  if (jobs.value.some(activeJob)) {
-    const poll = () => {
-      if (show.value)
-        timer = setTimeout(
-          () => (busy.value ? poll() : run(() => refresh(false))),
-          5000,
-        );
-    };
-    poll();
+  const turn = ++asked;
+  let delay = 30000;
+  try {
+    const data = await request("jobs", {}, {}, prompt);
+    // a later request or a reset replaces this answer
+    if (!data || !show.value || turn !== asked) return;
+    delay = 5000;
+    stale.value = "";
+    jobs.value = data.jobs;
+    if (props.initialTab === "preview" && preview.value === null)
+      preview.value =
+        jobs.value.find((job) => job.action === "boot" && !job.scheduled)?.id ??
+        false;
+    if (props.row.storage_v2?.mode !== "zk")
+      emit("verification", verificationSummary(data.jobs));
+    profiles.value = data.profiles;
+  } finally {
+    if (turn === asked && show.value && working.value)
+      timer = setTimeout(poll, delay);
+  }
+}
+// outside run(), so it neither blocks an action nor clears its message
+async function poll() {
+  const answer = refresh(false);
+  const turn = asked;
+  try {
+    await answer;
+  } catch (e) {
+    if (turn !== asked) return;
+    if (e.response?.status === 423) fail(e);
+    else stale.value = serverErrors(e).message;
   }
 }
 function folders(items) {
@@ -276,26 +301,28 @@ async function loadFiles() {
 }
 async function loadDrivers() {
   const data = await stepUpCall($q, (config) =>
-    api.get("/drivers/", { ...config, signal: controller?.signal }),
+    api.get("/drivers/", { ...config, signal: controller.signal }),
   );
   if (data) drivers.value = data;
 }
 function activate(name) {
   tab.value = name;
   run(async () => {
-    if (name === "files") return loadFiles();
     if (name === "center") await loadDrivers();
-    await refresh();
+    // closing must know of an active job before it locks the key
+    if (name !== "files" || expires.value) await refresh();
+    if (name === "files") await loadFiles();
   });
 }
 onMounted(() => {
-  controller = new AbortController();
   show.value = true;
   activate(props.initialTab === "preview" ? "verify" : props.initialTab);
 });
 function closeSession() {
-  const owned = expires.value && props.row.key;
+  // an active job reads with this session, which then ends by its time limit
+  const owned = !working.value && expires.value && props.row.key;
   reset();
+  controller.abort();
   if (owned)
     endpoint("/imaging")
       .post("/keys/" + owned + "/lock/", {}, { silent: true })
@@ -324,7 +351,6 @@ function session(value) {
     error.value = "The key session ended. Unlock to continue.";
   }, 1000);
   if (extend) return;
-  controller = new AbortController();
   activate(tab.value);
 }
 function selection() {
@@ -370,7 +396,17 @@ function start(action, body = {}) {
     push.value = false;
     tab.value = "verify";
     notifySuccess("Recovery job queued");
-    await refresh();
+    jobs.value = [job, ...jobs.value];
+    try {
+      await refresh();
+    } catch (e) {
+      // a scrub runs with a locked key, the job list needs an open one
+      if (action !== "scrub" || e.response?.status !== 423) throw e;
+      reset();
+      notice.value =
+        "The scrub is queued. Unlock the backup key to see its result.";
+      again = refresh;
+    }
   });
 }
 function create() {
@@ -455,6 +491,13 @@ function addDriver() {
           aria-label="Close recovery"
         />
       </q-card-section>
+      <q-card-section
+        v-if="expires && working"
+        role="status"
+        class="q-py-none text-caption"
+        >A job is active: if you close this window, the key stays unlocked until
+        its time limit.</q-card-section
+      >
       <q-tabs
         :model-value="tab"
         align="left"
@@ -483,9 +526,12 @@ function addDriver() {
         />
       </q-tabs>
       <q-linear-progress v-if="busy" indeterminate /><q-separator v-else />
-      <q-card-section v-if="error" role="alert" class="text-negative">{{
-        error
-      }}</q-card-section>
+      <q-card-section
+        v-if="error && !push"
+        role="alert"
+        class="text-negative"
+        >{{ error }}</q-card-section
+      >
       <q-card-section v-if="notice" role="status" class="row items-center">
         <q-icon name="hourglass_top" class="q-mr-sm" />{{ notice }}
         <q-btn
@@ -676,6 +722,12 @@ function addDriver() {
                 Existing files in this folder are skipped.
               </p>
             </q-card-section>
+            <q-card-section
+              v-if="error"
+              role="alert"
+              class="q-pt-none text-negative"
+              >{{ error }}</q-card-section
+            >
             <q-card-actions align="right">
               <q-btn v-close-popup flat no-caps label="Cancel" />
               <q-btn
@@ -706,23 +758,13 @@ function addDriver() {
             :disable="busy"
             @click="start('scrub')"
           />
-          <q-input
-            v-model.number="timeout"
-            type="number"
-            dense
-            outlined
-            style="width: 110px"
-            :min="10"
-            :max="180"
-            label="Boot limit (s)"
-          />
           <q-btn
             no-caps
             outline
             color="primary"
             label="Verify boot"
             :disable="busy"
-            @click="start('boot', { timeout })"
+            @click="start('boot')"
           />
           <q-space />
           <q-select
@@ -751,9 +793,15 @@ function addDriver() {
           />
         </div>
         <p class="text-caption q-mt-md">
-          The boot check runs without a network. A serial login prompt or boot
-          marker confirms startup. Disk exports are decrypted. Delete them as
-          soon as the import is complete.
+          Verify boot starts this point in a virtual machine without a network.
+          It works for disk images and live backups of Linux and Windows. A
+          login prompt or boot marker on the serial console confirms startup, on
+          Windows the answer to the power button. Disk exports are decrypted.
+          Delete them as soon as the import is complete.
+        </p>
+        <p v-if="stale" role="status">
+          The job status is out of date and is read again every 30 seconds:
+          {{ stale }}
         </p>
         <q-list bordered separator>
           <q-item v-if="!jobs.length"
@@ -768,20 +816,9 @@ function addDriver() {
                 <span v-if="j.result.name"
                   >{{ j.result.name }} · {{ fmtBytes(j.result.size) }}</span
                 >
-                <q-badge
-                  :color="
-                    ['restored', 'verified', 'boot_verified', 'ready'].includes(
-                      j.status,
-                    )
-                      ? 'positive'
-                      : ['failed', 'boot_failed', 'boot_timeout'].includes(
-                            j.status,
-                          )
-                        ? 'negative'
-                        : 'grey-8'
-                  "
-                  >{{ j.status.replaceAll("_", " ") }}</q-badge
-                >
+                <q-badge :color="jobColor(j)">{{
+                  j.status.replaceAll("_", " ")
+                }}</q-badge>
                 <q-spinner v-if="activeJob(j)" size="1em" />
                 <span class="text-caption">{{ date(j.created_at) }}</span>
                 <q-space />
@@ -809,10 +846,10 @@ function addDriver() {
                 Expires {{ date(j.expires_at) }}
               </div>
               <div
-                v-if="j.result.detail"
-                :class="{ 'text-negative': j.status === 'failed' }"
+                v-if="jobText(j)"
+                :class="{ 'text-negative': jobColor(j) === 'negative' }"
               >
-                {{ j.result.detail }}
+                {{ jobText(j) }}
               </div>
               <div v-if="j.result.blocks">
                 {{ j.result.blocks }} blocks
@@ -828,6 +865,18 @@ function addDriver() {
                   · exit {{ j.result.exit_code }}</span
                 >
               </div>
+              <div v-if="j.result.duration_seconds">
+                {{
+                  [
+                    j.result.firmware,
+                    j.result.controller,
+                    j.result.accelerator,
+                    durationText(j.result.duration_seconds),
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")
+                }}
+              </div>
               <button
                 v-if="j.result.screenshot"
                 class="evidence"
@@ -841,31 +890,13 @@ function addDriver() {
                 />
                 <q-icon name="zoom_in" size="20px" />
               </button>
-              <q-dialog
+              <BackupScreenshot
                 v-if="j.result.screenshot"
-                :model-value="preview === j.id"
-                @hide="preview = false"
-              >
-                <q-card class="q-pa-md" style="max-width: 96vw">
-                  <div class="row items-center q-mb-sm">
-                    <strong>QEMU boot · {{ date(j.created_at) }}</strong>
-                    <q-space />
-                    <q-btn
-                      flat
-                      round
-                      dense
-                      icon="close"
-                      v-close-popup
-                      aria-label="Close preview"
-                    />
-                  </div>
-                  <img
-                    :src="'data:image/png;base64,' + j.result.screenshot"
-                    alt="QEMU console"
-                    style="max-width: 100%"
-                  />
-                </q-card>
-              </q-dialog>
+                :open="preview === j.id"
+                :title="'QEMU boot · ' + date(j.created_at)"
+                :shot="j.result.screenshot"
+                @close="preview = false"
+              />
               <q-expansion-item
                 v-if="j.result.log"
                 dense
@@ -915,6 +946,10 @@ function addDriver() {
               <div v-if="j.action === 'push' && j.result.files_written != null">
                 {{ j.result.files_written }} files written ·
                 {{ j.result.files_skipped }} skipped
+                <template v-if="j.result.attributes_skipped">
+                  · {{ j.result.attributes_skipped }} extended attributes not
+                  supported by the target folder</template
+                >
               </div>
             </q-item-section>
           </q-item>

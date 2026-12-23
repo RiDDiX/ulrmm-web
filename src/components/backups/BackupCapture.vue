@@ -71,7 +71,7 @@ function rules(text) {
               ? 'Include paths and globs'
               : 'Exclude paths and globs'
           "
-          hint="One rule per line relative to the source. Use docs/** or *.tmp."
+          hint="One rule per line relative to the source. Use docs/** or *.tmp. A mount below the source needs its own backup."
         />
         <q-input
           v-model.number="model.max_size"

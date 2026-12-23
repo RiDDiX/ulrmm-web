@@ -20,6 +20,8 @@ import { notifyError, notifySuccess } from "@/utils/notify";
 import {
   ALERT_KINDS,
   originLabel,
+  restoreTestState,
+  restoreTestText,
   runStatus,
   stepUpText,
   syncState,
@@ -32,6 +34,7 @@ const STATES = [
   { value: "pending", label: "Pending" },
   { value: "legacy", label: "Older agent" },
   { value: "pending_confirmation", label: "Held change" },
+  { value: "restore_test_failed", label: "Restore test failed" },
 ];
 
 // the fleet answer says whether the internal listener is available
@@ -52,6 +55,8 @@ const pagination = ref({ page: 1, rowsPerPage: 25, rowsNumber: 0 });
 // only the newest request writes the table
 let generation = 0;
 
+const testState = (row) =>
+  restoreTestState(row.restore_test, row.restore_test_days);
 const when = (value) => (value ? formatDate.value(value) : NO_VALUE);
 const columns = [
   { name: "hostname", label: "Device", field: "hostname", align: "left" },
@@ -64,6 +69,12 @@ const columns = [
     field: "last_verified_at",
     align: "left",
     format: when,
+  },
+  {
+    name: "restore_test",
+    label: "Restore test",
+    field: "restore_test",
+    align: "left",
   },
   {
     name: "next_run",
@@ -333,6 +344,23 @@ onMounted(reload);
         <div v-if="!cell.row.ready" class="text-caption rmm-muted">
           {{ cell.row.not_ready_reason }}
         </div>
+      </q-td>
+    </template>
+
+    <template #body-cell-restore_test="cell">
+      <q-td :props="cell">
+        <template v-if="testState(cell.row)">
+          <span class="rmm-pill" :class="testState(cell.row).cls"
+            >{{ testState(cell.row).label }}
+            <q-tooltip v-if="cell.row.restore_test">{{
+              restoreTestText(cell.row.restore_test)
+            }}</q-tooltip></span
+          >
+          <div v-if="cell.row.restore_test" class="text-caption rmm-muted">
+            {{ when(cell.row.restore_test.finished_at) }}
+          </div>
+        </template>
+        <span v-else class="rmm-muted">{{ NO_VALUE }}</span>
       </q-td>
     </template>
 

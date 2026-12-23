@@ -57,6 +57,8 @@ export function backupOverview(info, now = Date.now()) {
     info.images.some((p) => pointMarks(p, now).suspicious) ||
     info.images[0]?.status === "failed" ||
     latest?.delete_after ||
+    (info.restore_tests?.[0]?.result === "failed" &&
+      info.effective?.fields?.restore_test_days?.value > 0) ||
     ["failed", "interrupted"].includes(lastRun?.status) ||
     lastRun?.warnings?.length ||
     (latest && rpo > 0 && now - Date.parse(pointTime(latest)) > rpo * 3600000);
@@ -82,8 +84,9 @@ export function backupOverview(info, now = Date.now()) {
 
 // Jobs are newest first and only available after the recovery access check.
 // Keep status metadata only. Screenshots and logs stay in the recovery dialog.
+// A scheduled restore test has its own line and its own rule for a warning.
 export function verificationSummary(jobs) {
-  const boot = jobs.find((j) => j.action === "boot");
+  const boot = jobs.find((j) => j.action === "boot" && !j.scheduled);
   const scrub = jobs.find((j) => j.action === "scrub");
   return {
     boot: boot?.status,

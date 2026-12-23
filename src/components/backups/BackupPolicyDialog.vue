@@ -17,6 +17,7 @@ import BackupConfigFields from "./BackupConfigFields.vue";
 import {
   ENFORCEABLE,
   SCOPES,
+  copy,
   deviceWins,
   enforcedText,
   fieldErrors,
@@ -253,6 +254,7 @@ async function save() {
     draft.value,
     savedId.value === null ? null : current.value,
   );
+  const config = copy(draft.value.config);
   try {
     const result = await stepUpCall($q, (config) =>
       savedId.value === null
@@ -261,6 +263,8 @@ async function save() {
     );
     if (!result) return;
     savedId.value = result.id;
+    // the next save compares its hooks with what the server holds now
+    if (current.value) current.value = { ...current.value, config };
     notifySuccess("Backup policy saved");
     emit("saved");
     if (!result.warnings?.length) return emit("close");

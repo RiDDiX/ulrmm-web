@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 RiDDiX / Maximilian Hammerschmid
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
+import { restoreTestText } from "./backups";
+
 export function recoveryRequest(form) {
   const { devices, services, ...options } = form;
   const mapping = {};
@@ -33,6 +35,24 @@ export function skippedPercent(result) {
 
 export const activeJob = (job) =>
   ["preparing", "queued", "running"].includes(job.status);
+
+export function jobColor({ status, result }) {
+  if (result?.result === "inconclusive") return "warning";
+  if (["restored", "verified", "boot_verified", "ready"].includes(status))
+    return "positive";
+  if (["failed", "boot_failed"].includes(status)) return "negative";
+  return status === "boot_timeout" ? "warning" : "grey-8";
+}
+
+// one boot runs at a time on the server
+export function jobText(job) {
+  if (job.action === "boot" && job.status === "queued")
+    return (
+      job.result.detail ||
+      "Waiting. It starts when a running restore test or boot check has ended."
+    );
+  return job.result.reason ? restoreTestText(job.result) : job.result.detail;
+}
 
 // files and export jobs keep a decrypted file on the server until deleted
 export const artifactJob = (job) =>
