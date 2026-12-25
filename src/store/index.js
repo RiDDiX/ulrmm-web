@@ -11,6 +11,10 @@ import { formatDate } from "@/utils/format";
 // only the newest one for the current scope may write the table
 const agentLoads = { latest: 0, inFlight: 0, mutation: 0 };
 
+// the name is this application's own: after a move to names another RMM used
+// before, the browser still holds what that one stored
+const PAGE_VERSION = "ulrmmver";
+
 // state key -> [initial value, mutation that just stores its payload]
 const FIELDS = {
   tree: [[], null],
@@ -335,11 +339,11 @@ export default function () {
           "/core/version/",
           silent ? SILENT_REQUEST_CONFIG : undefined,
         );
-        const known = localStorage.getItem("rmmver");
+        const known = localStorage.getItem(PAGE_VERSION);
         if (!known) {
-          localStorage.setItem("rmmver", version);
+          localStorage.setItem(PAGE_VERSION, version);
         } else if (known !== version) {
-          localStorage.setItem("rmmver", "0.0.1");
+          localStorage.setItem(PAGE_VERSION, "0.0.1");
           commit("SET_REFRESH_NEEDED", true);
         }
         return true;
@@ -348,7 +352,7 @@ export default function () {
       }
     },
     reload() {
-      localStorage.removeItem("rmmver");
+      localStorage.removeItem(PAGE_VERSION);
       location.reload();
     },
   };
