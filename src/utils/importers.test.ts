@@ -5,11 +5,15 @@ import { describe, expect, it } from "vitest";
 import { NO_VALUE } from "@/utils/format";
 import {
   count,
+  defaultParts,
+  deviceState,
   FILE_SOURCE_TEXT,
   IMPORT_FILE_MAX,
   importFileError,
   importSummary,
   keptAgentText,
+  managedText,
+  partNames,
   partNotes,
   partsOffered,
   readOutcome,
@@ -17,9 +21,16 @@ import {
   removalView,
   removalAskable,
   removalWaiting,
+  REPORT_COLUMNS,
+  runOpen,
+  runProblem,
+  runProgress,
+  runReport,
+  runState,
   saveErrors,
   sendOpen,
   skippedByPart,
+  untickedNeeds,
   withoutSiteText,
 } from "@/utils/importers";
 
@@ -56,6 +67,17 @@ describe("partNotes", () => {
     expect(partNotes("roles", { unknown_permissions: 3 })[0]).toMatch(/^3 /);
     expect(partNotes("devices", { with_device_data: 2 })[0]).toMatch(/^2 /);
     expect(partNotes("users", { note: "as it is" })).toEqual(["as it is"]);
+    expect(
+      partNotes("users", {
+        disabled: ["ann"],
+        disabled_count: 1,
+        sso: ["bob"],
+        sso_count: 2,
+      }),
+    ).toEqual([
+      "Disabled over there, activate only on purpose: ann",
+      expect.stringMatching(/^Single sign-on over there: bob, \.\.\.\. /),
+    ]);
   });
 
   it("names the policies a run completes", () => {
@@ -68,6 +90,105 @@ describe("partNotes", () => {
     expect(
       partNotes("policies", { to_complete: ["A"], to_complete_count: 1 })[0],
     ).toMatch(/^1 policy imported earlier is completed .* it still lacks: A$/);
+  });
+});
+
+describe("what is switched on over there", () => {
+  it("is named with the place to switch it on", () => {
+    expect(partNotes("policies", { review_count: 0 })).toEqual([]);
+    expect(
+      partNotes("policies", { review: ["A", "B"], review_count: 3 }),
+    ).toEqual([
+      "3 policies switched on over there but not here, to review and switch on in the Automation Manager: A, B, ...",
+    ]);
+    expect(
+      partNotes("alert_templates", { review: ["T"], review_count: 1 })[0],
+    ).toMatch(/^1 alert template switched on .* Alerts Manager: T$/);
+  });
+});
+
+describe("values of clients already here", () => {
+  it("are announced and tick Clients", () => {
+    const clients = { new_count: 0, to_complete: ["A"], to_complete_count: 2 };
+    expect(partNotes("clients", clients)).toEqual([
+      "Custom field values still empty here are filled in for: A, ...",
+    ]);
+    expect(defaultParts(["clients"], { clients })).toEqual(["clients"]);
+  });
+});
+
+describe("defaultParts", () => {
+  it("ticks what adds something, clients also for new sites alone", () => {
+    const plan = {
+      clients: { new_count: 0 },
+      sites: { new_count: 2 },
+      scripts: { new_count: 0 },
+      policies: { new_count: 0, to_complete_count: 1 },
+      devices: { new_count: 4 },
+    };
+    expect(
+      defaultParts(["clients", "scripts", "policies", "devices"], plan),
+    ).toEqual(["clients", "policies", "devices"]);
+    expect(
+      defaultParts(["clients"], { ...plan, sites: { new_count: 0 } }),
+    ).toEqual([]);
+  });
+});
+
+describe("untickedNeeds", () => {
+  const offered = ["clients", "scripts", "policies", "roles", "users"];
+  const plan = {
+    clients: { new_count: 1 },
+    scripts: { new_count: 0 },
+    policies: { new_count: 1 },
+    roles: { new_count: 1 },
+    users: { new_count: 1 },
+  };
+
+  it("names a new part another ticked one refers to", () => {
+    const lines = untickedNeeds(offered, plan, ["policies", "users"]);
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toMatch(/^Policies .*: refer to Clients, not ticked\./);
+    expect(lines[1]).toMatch(/^Users: refer to Roles, not ticked\./);
+  });
+
+  it("is quiet when all is ticked or there is nothing new", () => {
+    expect(
+      untickedNeeds(offered, plan, ["clients", "policies", "roles", "users"]),
+    ).toEqual([]);
+    expect(
+      untickedNeeds(offered, { ...plan, clients: { new_count: 0 } }, [
+        "policies",
+      ]),
+    ).toEqual([]);
+  });
+});
+
+describe("deviceState", () => {
+  it("tells an entry of the import from a managed device", () => {
+    expect(deviceState({ agent_id: "x", agent_status: "online" })).toEqual({
+      label: "managed here, online",
+      color: "positive",
+    });
+    expect(deviceState({ agent_id: "x", agent_status: "overdue" })).toEqual({
+      label: "managed here, overdue",
+      color: "warning",
+    });
+    expect(deviceState({}).label).toBe("imported, not managed yet");
+    expect(deviceState({ migrate_state: "sent" }).label).toMatch(/not managed/);
+    expect(deviceState({ migrate_state: "failed" }).label).toMatch(
+      /not managed/,
+    );
+    // linked once, its agent was deleted here since
+    expect(deviceState({ migrate_state: "linked" }).label).toBe(
+      "agent deleted here, not managed",
+    );
+    expect(managedText([{ agent_id: "x" }, {}])).toMatch(
+      /^1 of 2 devices managed here\. The others /,
+    );
+    expect(managedText([{ agent_id: "x" }])).toBe(
+      "1 of 1 device managed here.",
+    );
   });
 });
 
@@ -134,6 +255,129 @@ describe("skippedByPart", () => {
       { label: "Roles", items: [item], total: 1 },
       { label: "Devices", items: [item], total: 350 },
     ]);
+  });
+});
+
+describe("an import in the background", () => {
+  const parts = ["clients", "scripts", "devices", "policies"];
+  const run = { parts, state: "running" };
+
+  it("is followed until it ended", () => {
+    const states = ["queued", "running", "done", "failed", "cut_off"];
+    expect(states.filter((state) => runOpen({ state }))).toEqual([
+      "queued",
+      "running",
+    ]);
+    expect(runOpen(null)).toBe(false);
+    expect(states.map((s) => runState(s).label)).toEqual([
+      "queued",
+      "running",
+      "finished",
+      "failed",
+      "cut off",
+    ]);
+  });
+
+  it("shows the part in plain words and how far the whole is", () => {
+    expect(runProgress({ ...run, state: "queued" })).toEqual({
+      label: "Waiting to start",
+      counted: "",
+      value: null,
+    });
+    expect(runProgress(run).label).toBe("Starting");
+    const at = (
+      part: string,
+      done: number,
+      total: number,
+      finished: string[],
+    ) => runProgress({ ...run, progress: { part, done, total, finished } });
+    expect(at("scripts", 5, 10, ["clients"])).toEqual({
+      label: "Part 2 of 4: scripts",
+      counted: "5 of 10",
+      value: 0.375,
+    });
+    expect(at("scripts", 0, 0, ["clients"])).toEqual({
+      label: "Part 2 of 4: scripts",
+      counted: "",
+      value: 0.25,
+    });
+    // the counter got lost, what is committed did not
+    expect(at("", 0, 0, ["clients"]).label).toBe("Part 2 of 4");
+    // the step after the last part never runs over the end
+    expect(at("linking", 0, 0, parts)).toEqual({
+      label: "Linking enrolled agents",
+      counted: "",
+      value: 1,
+    });
+  });
+
+  it("says why it ended early and what is in", () => {
+    expect(runProblem({ parts, state: "done" })).toBe("");
+    expect(runProblem({ parts, state: "failed", error: "Busy." })).toBe(
+      "Busy. Nothing was imported.",
+    );
+    const progress = { part: "", done: 0, total: 0, finished: ["clients"] };
+    expect(runProblem({ parts, state: "cut_off", progress })).toBe(
+      "The import did not finish. Imported before that: clients, sites. A new import adds the rest.",
+    );
+    expect(partNames(["keystore", "scripts"])).toBe(
+      "scripts, key store entries",
+    );
+  });
+
+  const many = Array.from({ length: 250 }, (_, i) => ({
+    name: `d${i}`,
+    reason: "no site",
+  }));
+  const result = {
+    clients: 2,
+    sites: 3,
+    scripts: 1,
+    skipped: { devices: many },
+    skipped_total: { devices: 250 },
+    filled: { policies: [{ name: "Acme", reason: "set" }] },
+    filled_total: { policies: 1 },
+  };
+
+  it("reports the first rows on the page and all of them in the file", () => {
+    const report = runReport({ parts, state: "done", result });
+    expect(report.problem).toBe("");
+    expect(report.text).toMatch(/^Added 2 clients, 3 sites, 1 script, /);
+    expect(report.lists.map((l) => [l.title, l.items.length, l.total])).toEqual(
+      [
+        ["Devices: 250 left out", 200, 250],
+        ["Policies with their checks and tasks: 1 assigned", 1, 1],
+      ],
+    );
+    expect(report.rows).toHaveLength(5 + 250 + 1);
+    expect(report.rows[0]).toEqual({
+      part: "Clients",
+      result: "added",
+      details: 2,
+    });
+    expect(report.rows.at(-2)).toEqual({
+      part: "Devices",
+      result: "left out",
+      name: "d249",
+      details: "no site",
+    });
+    expect(report.rows.at(-1)).toMatchObject({ result: "assigned" });
+    const names = REPORT_COLUMNS.map((c) => c.name);
+    for (const row of report.rows)
+      expect(Object.keys(row).every((k) => names.includes(k))).toBe(true);
+  });
+
+  it("counts only the finished parts of one that ended early", () => {
+    const progress = { part: "", done: 0, total: 0, finished: ["clients"] };
+    const report = runReport({ parts, state: "failed", progress, result });
+    expect(report.text).toBe("Added 2 clients, 3 sites.");
+    expect(
+      report.rows.filter((r) => r.result === "added").map((r) => r.part),
+    ).toEqual(["Clients", "Sites (with their clients)"]);
+    expect(runReport({ parts, state: "done", result: null })).toMatchObject({
+      problem: "There is no report of this import.",
+      rows: [],
+    });
   });
 });
 

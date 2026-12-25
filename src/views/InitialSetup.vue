@@ -21,7 +21,9 @@
         <q-card-section class="setup-fields">
           <div class="text-caption rmm-muted">
             A client is an organisation you manage, a site is one of its
-            locations; more can be added later.
+            locations; more can be added later. When you move here from another
+            RMM server, enter one client and site as they are named there; the
+            import (Global Settings, Import) adds the rest.
           </div>
           <q-input
             v-model="form.client.name"

@@ -181,7 +181,14 @@
             :disable="!!busy[src.id]"
             @click="read(src)"
           />
-          <q-btn flat dense no-caps label="Edit" @click="edit(src)" />
+          <q-btn
+            flat
+            dense
+            no-caps
+            label="Edit"
+            :disable="!!busy[src.id]"
+            @click="edit(src)"
+          />
           <q-btn
             flat
             dense
@@ -222,16 +229,30 @@
           <q-card-section>
             <div class="text-subtitle2 q-mb-xs">What the import adds</div>
             <div class="text-caption rmm-muted q-mb-sm">
-              Existing entries with the same name stay as they are; only empty
-              custom field values are filled in. A new run adds only what is new
-              and completes the policies it imported earlier.
+              Entries that are here already stay as they are, also when they
+              were renamed since they were imported; only empty custom field
+              values are filled in. A new run adds only what is new and
+              completes the policies it imported earlier. This preview changes
+              nothing; the import checks every entry once more and lists what it
+              leaves out.
+              <template v-if="src.kind === 'upstream'">
+                Never imported: passwords, second factors, API keys, sessions,
+                single sign-on providers, mail, SMS and remote-control settings,
+                schedules, scheduled reports, report images, deployments, alerts
+                and history.
+              </template>
             </div>
             <q-list dense bordered separator>
               <q-expansion-item
                 v-for="p in partRows(src)"
                 :key="p.key"
                 dense
-                :hide-expand-icon="!p.new.length && !p.skipped?.length"
+                :hide-expand-icon="
+                  !p.new.length &&
+                  !p.existing?.length &&
+                  !p.skipped?.length &&
+                  !p.assigned?.length
+                "
               >
                 <template #header>
                   <q-item-section side class="imp-check">
@@ -256,14 +277,39 @@
                   </q-item-section>
                   <q-item-section side class="rmm-num">
                     {{ p.new_count }} new of {{ p.total }}
+                    <span v-if="p.existing_count" class="rmm-muted">
+                      · {{ p.existing_count }} here already
+                    </span>
                     <span v-if="p.skipped_count" class="text-warning">
                       · {{ p.skipped_count }} left out
                     </span>
                   </q-item-section>
                 </template>
                 <div v-if="p.new.length" class="q-pa-sm text-caption">
-                  {{ p.new.join(", ")
+                  New: {{ p.new.join(", ")
                   }}<template v-if="p.new_count > p.new.length">, ...</template>
+                </div>
+                <div
+                  v-if="p.existing?.length"
+                  class="q-pa-sm text-caption rmm-muted"
+                >
+                  Here already, not changed: {{ p.existing.join(", ")
+                  }}<template v-if="p.existing_count > p.existing.length"
+                    >, ...</template
+                  >
+                </div>
+                <template v-if="p.assigned?.length">
+                  <div class="q-px-sm q-pt-sm text-caption">Assigned to:</div>
+                  <SkippedList
+                    :items="p.assigned"
+                    :more="p.assigned_count - p.assigned.length"
+                  />
+                </template>
+                <div
+                  v-if="p.skipped?.length"
+                  class="q-px-sm q-pt-sm text-caption text-warning"
+                >
+                  Left out:
                 </div>
                 <SkippedList
                   v-if="p.skipped?.length"
@@ -285,6 +331,29 @@
               NinjaOne gives no script contents through its API, so scripts are
               not imported.
             </div>
+            <div
+              v-for="w in untickedNeeds(
+                src.parts,
+                plans[src.id],
+                parts[src.id] || [],
+              )"
+              :key="w"
+              class="text-caption text-warning q-mt-xs"
+            >
+              {{ w }}
+            </div>
+            <div v-if="src.parts.includes('policies')" class="q-mt-sm">
+              <q-checkbox
+                v-model="activate[src.id]"
+                dense
+                label="Switch on at once what is switched on over there"
+              />
+              <div class="text-caption rmm-muted">
+                Left off, policies and alert templates arrive switched off, and
+                a device's own checks, tasks and patch policy wait in the device
+                list below until you release them. Users always arrive inactive.
+              </div>
+            </div>
             <div class="row q-mt-sm q-gutter-sm items-center">
               <q-btn
                 unelevated
@@ -295,47 +364,61 @@
                 :disable="!parts[src.id]?.length || !!busy[src.id]"
                 @click="doImport(src)"
               />
-              <span v-if="done[src.id]" class="text-caption">{{
-                done[src.id].text
-              }}</span>
             </div>
-            <q-list
-              v-if="done[src.id]?.skipped.length"
-              dense
-              bordered
-              separator
-              class="q-mt-sm"
-            >
-              <q-expansion-item
-                v-for="g in done[src.id].skipped"
-                :key="g.label"
-                dense
-                :label="`${g.label}: ${g.total} left out`"
-                header-class="text-warning"
+          </q-card-section>
+        </template>
+
+        <template v-if="current[src.id] || runs[src.id]?.length">
+          <q-separator />
+          <q-card-section>
+            <div v-if="current[src.id]" class="q-mb-sm">
+              <div class="row items-center q-gutter-x-sm text-caption">
+                <span role="status">{{ progress(src).label }}</span>
+                <span class="rmm-num rmm-muted">{{
+                  progress(src).counted
+                }}</span>
+              </div>
+              <q-linear-progress
+                rounded
+                size="8px"
+                color="primary"
+                class="q-my-xs"
+                :value="progress(src).value ?? 0"
+                :indeterminate="progress(src).value === null"
+                :aria-label="`Import from ${src.name}`"
+              />
+              <div
+                v-if="current[src.id].lost"
+                class="text-caption text-warning"
               >
-                <SkippedList
-                  :items="g.items"
-                  :more="g.total - g.items.length"
-                />
-              </q-expansion-item>
-            </q-list>
-            <q-list
-              v-if="done[src.id]?.filled.length"
-              dense
-              bordered
-              separator
-              class="q-mt-sm"
-            >
+                No answer from the server, asking again every 2 seconds.
+              </div>
+              <div v-else class="text-caption rmm-muted">
+                The import runs in the background and goes on when you leave
+                this page.
+              </div>
+            </div>
+            <q-list v-if="runs[src.id]?.length" dense bordered separator>
+              <ImportRun
+                :key="runs[src.id][0].id"
+                title="Last import"
+                :source-id="src.id"
+                :run="runs[src.id][0]"
+                :opened="ended[src.id] === runs[src.id][0].id"
+              />
               <q-expansion-item
-                v-for="g in done[src.id].filled"
-                :key="g.label"
+                v-if="runs[src.id].length > 1"
                 dense
-                :label="`${g.label}: ${g.total} assigned`"
+                :label="`Import history (${runs[src.id].length - 1} earlier)`"
               >
-                <SkippedList
-                  :items="g.items"
-                  :more="g.total - g.items.length"
-                />
+                <q-list dense separator class="imp-history">
+                  <ImportRun
+                    v-for="r in runs[src.id].slice(1)"
+                    :key="r.id"
+                    :source-id="src.id"
+                    :run="r"
+                  />
+                </q-list>
               </q-expansion-item>
             </q-list>
           </q-card-section>
@@ -367,6 +450,24 @@
                 :disable="!!busy[src.id]"
                 @click="doLink(src)"
               />
+              <q-btn
+                v-if="devices[src.id].some((d) => d.held?.length)"
+                outline
+                dense
+                no-caps
+                class="q-px-sm"
+                color="primary"
+                icon="playlist_add_check"
+                label="Release"
+                :disable="!releasable(src).length || !!busy[src.id]"
+                :loading="busy[src.id] === 'release'"
+                @click="doRelease(src)"
+              >
+                <q-tooltip
+                  >Hands the selected devices their own checks, tasks and patch
+                  policy from the import</q-tooltip
+                >
+              </q-btn>
               <q-btn
                 v-if="src.removes_agent"
                 outline
@@ -420,6 +521,9 @@
                 <q-tooltip>{{ sendHint(src) }}</q-tooltip>
               </q-btn>
             </div>
+            <div class="text-caption rmm-muted q-mb-sm">
+              {{ managedText(devices[src.id]) }}
+            </div>
             <div v-if="src.removes_agent" class="q-mb-sm">
               <q-toggle
                 v-model="removeOld[src.id]"
@@ -461,8 +565,8 @@
               <template #body-cell-state="props">
                 <q-td :props="props">
                   <q-badge
-                    :color="stateColor(props.row)"
-                    :label="stateLabel(props.row)"
+                    :color="deviceState(props.row).color"
+                    :label="deviceState(props.row).label"
                   />
                   <div
                     v-if="props.row.migrate_error"
@@ -482,6 +586,28 @@
                   >
                     <q-menu>
                       <SkippedList :items="props.row.link_skipped" />
+                    </q-menu>
+                  </q-btn>
+                  <q-btn
+                    v-if="props.row.held?.length"
+                    flat
+                    dense
+                    no-caps
+                    size="sm"
+                    color="info"
+                    class="q-px-xs"
+                    :label="`${props.row.held.length} to review`"
+                  >
+                    <q-menu>
+                      <q-list dense class="q-pa-sm text-caption">
+                        <q-item
+                          v-for="(h, i) in props.row.held"
+                          :key="i"
+                          dense
+                          class="q-px-none"
+                          >{{ h }}</q-item
+                        >
+                      </q-list>
                     </q-menu>
                   </q-btn>
                 </q-td>
@@ -571,16 +697,20 @@ import { useStore } from "vuex";
 import DialogHeader from "@/components/ui/DialogHeader.vue";
 import SettingsPanelHeader from "@/components/modals/coresettings/SettingsPanelHeader.vue";
 import SecretInput from "@/components/ui/SecretInput.vue";
+import ImportRun from "@/components/importers/ImportRun.vue";
 import SkippedList from "@/components/importers/SkippedList.vue";
 import {
   deleteSource,
   fetchImportedDevices,
   fetchPlan,
+  fetchRun,
+  fetchRuns,
   fetchSource,
   fetchSources,
   linkDevices,
   migrateDevices,
   readSource,
+  releaseDevices,
   removeOldAgent,
   runImport,
   saveSource,
@@ -590,19 +720,24 @@ import {
 import ConfirmYesDialog from "@/components/agents/ConfirmYesDialog.vue";
 import {
   count,
+  defaultParts,
+  deviceState,
   FILE_SOURCE_TEXT,
   importFileError,
-  importSummary,
   keptAgentText,
+  managedText,
   partNotes,
   partsOffered,
   readOutcome,
   removalAskable,
   removalView,
   removalWaiting,
+  runOpen,
+  runProblem,
+  runProgress,
   saveErrors,
   sendOpen,
-  skippedByPart,
+  untickedNeeds,
   withoutSiteText,
 } from "@/utils/importers";
 import { relativeTime } from "@/utils/format";
@@ -694,7 +829,7 @@ const columns = [
   {
     name: "state",
     label: "State",
-    field: "migrate_state",
+    field: (r) => deviceState(r).label,
     sortable: true,
     align: "left",
   },
@@ -717,7 +852,12 @@ const saving = ref(false);
 const busy = reactive({});
 const plans = reactive({});
 const parts = reactive({});
-const done = reactive({});
+const activate = reactive({});
+// source id -> the import that waits or runs, its finished ones (newest
+// first), and the id of the one that ended while the page was open
+const current = reactive({});
+const runs = reactive({});
+const ended = reactive({});
 const devices = reactive({});
 const selected = reactive({});
 const removeOld = reactive({});
@@ -756,7 +896,12 @@ async function load() {
     for (const src of sources.value) {
       // off unless chosen for this send: the removal cannot be undone
       removeOld[src.id] ??= false;
-      if (src.last_fetch) loadPlan(src);
+      activate[src.id] ??= false;
+      // the plan of a source that is being imported comes when that is done
+      if (!src.run) {
+        if (src.last_fetch) loadPlan(src);
+      } else if (!busy[src.id]) follow(src, src.run);
+      loadRuns(src);
       loadDevices(src);
     }
   } catch (e) {
@@ -773,7 +918,10 @@ function forget(id) {
   for (const m of [
     plans,
     parts,
-    done,
+    activate,
+    current,
+    runs,
+    ended,
     devices,
     selected,
     removeOld,
@@ -850,7 +998,7 @@ function remove(src) {
   $q.dialog({
     title: `Delete ${src.name}?`,
     message:
-      "The source, its stored key and its device list go. Imported clients, sites and scripts stay.",
+      "The source, its stored key, its device list and its import history go. Imported clients, sites and scripts stay.",
     cancel: true,
     ok: { label: "Delete", color: "negative", flat: true },
   }).onOk(async () => {
@@ -871,14 +1019,7 @@ async function loadPlan(src) {
   delete planErrors[src.id];
   try {
     plans[src.id] = await fetchPlan(src.id, SILENT_REQUEST_CONFIG);
-    parts[src.id] ??= partsOffered(src.parts)
-      .filter(
-        (p) =>
-          p.part &&
-          (plans[src.id][p.key]?.new_count ||
-            plans[src.id][p.key]?.to_complete_count),
-      )
-      .map((p) => p.part);
+    parts[src.id] ??= defaultParts(src.parts, plans[src.id]);
   } catch (e) {
     const status = e?.response?.status;
     const text = saveErrors(e?.response?.data, []).message;
@@ -925,7 +1066,7 @@ async function read(src) {
       else await afterRead(src);
       return;
     }
-    notifyError("Reading the source takes too long; refresh later.");
+    notifyWarning("The source is still being read; reload this page later.");
   } catch {
     // shown by the axios boot
   } finally {
@@ -971,22 +1112,91 @@ function partRows(src) {
 
 async function doImport(src) {
   busy[src.id] = "import";
+  let run;
   try {
-    const r = await runImport(src.id, parts[src.id]);
-    done[src.id] = {
-      text: importSummary(r, parts[src.id]),
-      skipped: skippedByPart(r.skipped, r.skipped_total),
-      // client, site and default slots the run set; an older server sends none
-      filled: skippedByPart(r.filled, r.filled_total),
-    };
-    notifySuccess("Import finished");
-    delete parts[src.id];
-    await loadPlan(src);
-    await loadDevices(src);
+    ({ run } = await runImport(src.id, parts[src.id], activate[src.id]));
   } catch {
-    // shown by the axios boot
+    // shown by the axios boot. An import another tab started, or one that
+    // was accepted while its answer got lost, is followed all the same
+    run = (await fetchSource(src.id).catch(() => null))?.run;
   }
+  if (run) await follow(src, run);
+  else busy[src.id] = "";
+}
+
+const progress = (src) => runProgress(current[src.id]);
+
+// polls an import until it ended, however long that takes
+async function follow(src, id) {
+  busy[src.id] = "import";
+  let run = { state: "queued" };
+  current[src.id] = run;
+  for (;;) {
+    let lost = false;
+    try {
+      run = await fetchRun(src.id, id);
+    } catch (e) {
+      // gone with its source, or no superuser any more; the server being
+      // away for a moment is waited out
+      if ([403, 404].includes(e?.response?.status)) run = null;
+      else lost = true;
+    }
+    if (unmounted) return;
+    if (!runOpen(run)) break;
+    current[src.id] = { ...run, lost };
+    await sleep(2000);
+  }
+  if (!run) {
+    delete current[src.id];
+    busy[src.id] = "";
+    return load();
+  }
+  ended[src.id] = id;
+  if (run.state === "done") notifySuccess("Import finished");
+  else notifyError(runProblem(run));
+  Object.assign(src, await fetchSource(src.id).catch(() => ({ run: null })));
+  delete parts[src.id];
+  await loadRuns(src);
+  delete current[src.id];
+  await loadPlan(src);
+  await loadDevices(src);
   busy[src.id] = "";
+}
+
+async function loadRuns(src) {
+  try {
+    runs[src.id] = (await fetchRuns(src.id)).filter((r) => !runOpen(r));
+  } catch {
+    // the page works without the history
+  }
+}
+
+function releasable(src) {
+  return (selected[src.id] || []).filter((d) => d.held?.length);
+}
+
+function doRelease(src) {
+  const list = releasable(src);
+  $q.dialog({
+    title: `Release what the import held back for ${count(list.length, "device")}?`,
+    message:
+      "Their own checks, tasks and patch policy start on the devices managed here at once, on the others as soon as their agent enrolls.",
+    cancel: true,
+    ok: { label: "Release", color: "primary", flat: true },
+  }).onOk(async () => {
+    busy[src.id] = "release";
+    try {
+      const { released } = await releaseDevices(
+        src.id,
+        list.map((d) => d.id),
+      );
+      notifySuccess(`Released for ${count(released, "device")}`);
+      await loadDevices(src);
+    } catch {
+      // shown by the axios boot
+    }
+    busy[src.id] = "";
+  });
 }
 
 async function doLink(src) {
@@ -1169,18 +1379,6 @@ async function doWithdraw(src) {
   busy[src.id] = "";
 }
 
-function stateLabel(row) {
-  if (row.agent_id) return "linked";
-  return (
-    { sent: "installer sent", failed: "failed" }[row.migrate_state] || "waiting"
-  );
-}
-
-function stateColor(row) {
-  if (row.agent_id) return "positive";
-  return { sent: "info", failed: "negative" }[row.migrate_state] || "grey-6";
-}
-
 onMounted(load);
 onBeforeUnmount(() => {
   unmounted = true;
@@ -1191,6 +1389,9 @@ onBeforeUnmount(() => {
 <style scoped>
 .imp-check {
   min-width: 32px;
+}
+.imp-history {
+  padding-left: 16px;
 }
 .rmm-pre {
   white-space: pre-wrap;

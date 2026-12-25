@@ -7,8 +7,8 @@ import { SILENT_REQUEST_CONFIG } from "@/constants/constants";
 const baseUrl = "/importers/sources";
 
 // [{id, kind, name, url, verify_tls, options, secrets_set,
-// push_plats, parts, removes_agent, from_file, last_fetch, last_import, last_error}];
-// superusers only
+// push_plats, parts, removes_agent, from_file, last_fetch, last_import, last_error,
+// run: id of the import that waits or runs, else null}]; superusers only
 export async function fetchSources() {
   const { data } = await axios.get(`${baseUrl}/`, SILENT_REQUEST_CONFIG);
   return data;
@@ -54,24 +54,52 @@ export async function uploadSourceFile(id, file, key) {
 }
 
 // {part: {total, new_count, new: [names], existing_count, skipped_count,
-// skipped: [{name, reason}]}}; devices also without_site and with_device_data,
-// roles unknown_permissions, users note, policies to_complete (names) and
-// to_complete_count; 400 with a plain message for a source read by an older
-// version
+// existing: [names], skipped: [{name, reason}]}}; devices also without_site and
+// with_device_data, roles unknown_permissions, users note, clients and policies
+// to_complete (names), policies and alert templates assigned ([{name: slot,
+// reason: what it gets}]) and review (names switched on over there but not
+// here), users disabled and sso (names), each with its _count; 400 with a plain
+// message for a source read by an older version
 export async function fetchPlan(id, config) {
   const { data } = await axios.get(`${baseUrl}/${id}/plan/`, config);
   return data;
 }
 
-// {part: number created, sites, linked, completed: {policies: n},
-// skipped: {part: [{name, reason}]}, skipped_total: {part: n}, filled and
-// filled_total the same for the slots it set}; skipped and filled hold at most
-// 200 per part
-export async function runImport(id, parts) {
-  const { data } = await axios.post(`${baseUrl}/${id}/import/`, { parts });
+// {run: id}; the import runs in the background, poll fetchRun. 409 while
+// something else runs for the source. Without activate, policies, alert
+// templates and the devices' own checks and tasks arrive switched off
+export async function runImport(id, parts, activate = false) {
+  const { data } = await axios.post(`${baseUrl}/${id}/import/`, {
+    parts,
+    activate,
+  });
   return data;
 }
 
+// the last imports, newest first: [{id, username, parts, activate, state:
+// queued | running | done | failed | cut_off, created_at, started_at,
+// finished_at, error}]
+export async function fetchRuns(id) {
+  const { data } = await axios.get(
+    `${baseUrl}/${id}/runs/`,
+    SILENT_REQUEST_CONFIG,
+  );
+  return data;
+}
+
+// a row of fetchRuns plus progress: null | {part, done, total, finished:
+// [parts]} and result: null | {part: number created, sites, linked, completed:
+// {policies: n}, skipped: {part: [{name, reason}]}, skipped_total: {part: n},
+// filled and filled_total the same for the slots it set}
+export async function fetchRun(id, runId) {
+  const { data } = await axios.get(
+    `${baseUrl}/${id}/runs/${runId}/`,
+    SILENT_REQUEST_CONFIG,
+  );
+  return data;
+}
+
+// agent_status is null until the ulrmm agent of the device enrolled
 export async function fetchImportedDevices(id) {
   const { data } = await axios.get(`${baseUrl}/${id}/devices/`);
   return data;
@@ -80,6 +108,13 @@ export async function fetchImportedDevices(id) {
 // {linked: n}
 export async function linkDevices(id) {
   const { data } = await axios.post(`${baseUrl}/${id}/link/`);
+  return data;
+}
+
+// {released: n}; hands the devices the checks, tasks and patch policies the
+// import held back, see held in fetchImportedDevices
+export async function releaseDevices(id, devices) {
+  const { data } = await axios.post(`${baseUrl}/${id}/release/`, { devices });
   return data;
 }
 

@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 RiDDiX / Maximilian Hammerschmid
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-// Wording for the Import page: the parts of an import, what came of it, and
-// where the removal of a device's old agent stands.
+// Wording for the Import page: the parts of an import, how far it is, what
+// came of it, and where the removal of a device's old agent stands.
 import { NO_VALUE } from "@/utils/format";
 import { humanizeFieldKey } from "@/utils/notify";
 
@@ -106,6 +106,55 @@ export function partsOffered(offered: string[]): ImportPart[] {
   return IMPORT_PARTS.filter((p) => offered.includes(p.part || "clients"));
 }
 
+type PlanPart = {
+  new_count?: number;
+  to_complete_count?: number;
+};
+
+// ticked at first: what adds something; sites come along with clients
+export function defaultParts(
+  offered: string[],
+  plan: Record<string, PlanPart | undefined>,
+): string[] {
+  const adds = (key: string) =>
+    !!(plan[key]?.new_count || plan[key]?.to_complete_count);
+  return partsOffered(offered)
+    .filter(
+      (p) => p.part && (adds(p.key) || (p.part === "clients" && adds("sites"))),
+    )
+    .map((p) => p.part);
+}
+
+// what a part refers to; a gap here is not filled by a later import
+const NEEDS: Record<string, string[]> = {
+  alert_templates: ["clients", "scripts", "url_actions"],
+  policies: ["clients", "custom_fields", "scripts", "alert_templates"],
+  roles: ["clients"],
+  users: ["roles"],
+  devices: ["clients", "custom_fields", "scripts", "policies"],
+};
+
+// ticked parts that refer to a part with new entries that is not ticked
+export function untickedNeeds(
+  offered: string[],
+  plan: Record<string, PlanPart | undefined>,
+  ticked: string[],
+): string[] {
+  const label = (part: string) =>
+    IMPORT_PARTS.find((p) => p.part === part)!.label;
+  const open = defaultParts(offered, plan).filter((p) => !ticked.includes(p));
+  return ticked
+    .map((part) => ({
+      part,
+      needs: (NEEDS[part] || []).filter((n) => open.includes(n)),
+    }))
+    .filter((t) => t.needs.length)
+    .map(
+      (t) =>
+        `${label(t.part)}: refer to ${t.needs.map(label).join(", ")}, not ticked. What is missing then is left out, and a later import does not add all of it.`,
+    );
+}
+
 // short lines under a part of the plan, only when there is something to say
 export function partNotes(
   key: string,
@@ -115,9 +164,17 @@ export function partNotes(
     with_device_data?: number;
     to_complete?: string[];
     to_complete_count?: number;
+    review?: string[];
+    review_count?: number;
+    disabled?: string[];
+    disabled_count?: number;
+    sso?: string[];
+    sso_count?: number;
   },
 ): string[] {
   const notes: string[] = [];
+  const listed = (names: string[] | undefined, total: number) =>
+    `${(names || []).join(", ")}${total > (names || []).length ? ", ..." : ""}`;
   const perms = part.unknown_permissions || 0;
   const own = part.with_device_data || 0;
   const fill = part.to_complete_count || 0;
@@ -127,16 +184,36 @@ export function partNotes(
     );
   if (key === "devices" && own)
     notes.push(
-      `${count(own, "device")} ${own === 1 ? "brings its" : "bring their"} own policy, patch policy, settings, checks or tasks; linking applies them where the agent here has nothing set.`,
+      `${count(own, "device")} ${own === 1 ? "brings its" : "bring their"} own policy, settings, checks, tasks or patch policy, for what the agent here has not set. Policy and settings apply when it links, the others after their release, or at once when everything is switched on.`,
+    );
+  if (key === "clients" && fill)
+    notes.push(
+      `Custom field values still empty here are filled in for: ${listed(part.to_complete, fill)}`,
     );
   if (key === "policies" && fill) {
-    const names = part.to_complete || [];
-    const more = fill > names.length ? ", ..." : "";
     notes.push(
-      `${count(fill, "policy", "policies")} imported earlier ${fill === 1 ? "is" : "are"} completed with the checks, tasks or alert template ${fill === 1 ? "it still lacks" : "they still lack"}: ${names.join(", ")}${more}`,
+      `${count(fill, "policy", "policies")} imported earlier ${fill === 1 ? "is" : "are"} completed with the checks, tasks or alert template ${fill === 1 ? "it still lacks" : "they still lack"}: ${listed(part.to_complete, fill)}`,
+    );
+  }
+  const off = part.review_count || 0;
+  if (off) {
+    const [one, many, where] =
+      key === "policies"
+        ? ["policy", "policies", "Automation Manager"]
+        : ["alert template", "alert templates", "Alerts Manager"];
+    notes.push(
+      `${count(off, one, many)} switched on over there but not here, to review and switch on in the ${where}: ${listed(part.review, off)}`,
     );
   }
   if (part.note) notes.push(part.note);
+  if (part.disabled_count)
+    notes.push(
+      `Disabled over there, activate only on purpose: ${listed(part.disabled, part.disabled_count)}`,
+    );
+  if (part.sso_count)
+    notes.push(
+      `Single sign-on over there: ${listed(part.sso, part.sso_count)}. Single sign-on here refuses an address that belongs to a user already, so delete the imported user before the first sign-in, or untick Users.`,
+    );
   return notes;
 }
 
@@ -163,17 +240,164 @@ export function withoutSiteText(n: number): string {
   return `${count(n, "device")} ${n === 1 ? "has" : "have"} no site in the source and cannot be placed.`;
 }
 
+export const REPORT_ROWS = 200;
+
 // [{label, items, total}] per part that left something out, in import order;
-// the server sends at most 200 items per part and the full count in totals
+// the page shows the first rows, the CSV of the report has all
 export function skippedByPart(
   skipped?: Record<string, Skipped[]> | null,
   totals?: Record<string, number> | null,
 ): { label: string; items: Skipped[]; total: number }[] {
   return IMPORT_PARTS.filter((p) => skipped?.[p.key]?.length).map((p) => ({
     label: p.label,
-    items: skipped![p.key],
+    items: skipped![p.key].slice(0, REPORT_ROWS),
     total: Math.max(totals?.[p.key] || 0, skipped![p.key].length),
   }));
+}
+
+export interface ImportRun {
+  parts: string[];
+  state: string;
+  error?: string;
+  progress?: {
+    part: string;
+    done: number;
+    total: number;
+    finished: string[];
+  } | null;
+  result?:
+    | (Record<string, unknown> & {
+        skipped?: Record<string, Skipped[]>;
+        skipped_total?: Record<string, number>;
+        filled?: Record<string, Skipped[]>;
+        filled_total?: Record<string, number>;
+      })
+    | null;
+}
+
+export function runOpen(run?: { state: string } | null): boolean {
+  return run?.state === "queued" || run?.state === "running";
+}
+
+export function runState(state: string): { label: string; color: string } {
+  switch (state) {
+    case "done":
+      return { label: "finished", color: "positive" };
+    case "failed":
+      return { label: "failed", color: "negative" };
+    case "cut_off":
+      return { label: "cut off", color: "warning" };
+  }
+  return { label: state, color: "info" };
+}
+
+// "clients, sites, key store entries"
+export function partNames(parts: string[]): string {
+  return partsOffered(parts)
+    .map((p) => p.noun)
+    .join(", ");
+}
+
+// value is the whole import from 0 to 1, null while there is nothing to count
+export function runProgress(run: ImportRun): {
+  label: string;
+  counted: string;
+  value: number | null;
+} {
+  const p = run.progress;
+  if (!p)
+    return {
+      label: run.state === "queued" ? "Waiting to start" : "Starting",
+      counted: "",
+      value: null,
+    };
+  const all = run.parts.length;
+  const name = p.part && IMPORT_PARTS.find((i) => i.part === p.part)?.noun;
+  return {
+    label:
+      // the step after the last part
+      p.part === "linking"
+        ? "Linking enrolled agents"
+        : `Part ${Math.min(p.finished.length + 1, all)} of ${all}${name ? `: ${name}` : ""}`,
+    counted: p.total ? `${p.done} of ${p.total}` : "",
+    value: Math.min(
+      1,
+      (p.finished.length + (p.total ? p.done / p.total : 0)) / all,
+    ),
+  };
+}
+
+// what an import that ended early got through
+const finishedParts = (run: ImportRun) => run.progress?.finished || [];
+
+export function runProblem(run: ImportRun): string {
+  if (run.state !== "failed" && run.state !== "cut_off") return "";
+  const why = (run.error || "The import did not finish").replace(/\.$/, "");
+  const names = partNames(finishedParts(run));
+  return names
+    ? `${why}. Imported before that: ${names}. A new import adds the rest.`
+    : `${why}. Nothing was imported.`;
+}
+
+export const REPORT_COLUMNS = [
+  { name: "part", label: "Part" },
+  { name: "result", label: "Result" },
+  { name: "name", label: "Name" },
+  { name: "details", label: "Details" },
+];
+
+// what the page shows of an import that ended; rows is all of it for the CSV
+export function runReport(run: ImportRun): {
+  problem: string;
+  text: string;
+  lists: { title: string; leftOut: boolean; items: Skipped[]; total: number }[];
+  rows: Record<string, unknown>[];
+} {
+  const problem = runProblem(run);
+  const r = run.result;
+  if (!r)
+    return {
+      problem: problem || "There is no report of this import.",
+      text: "",
+      lists: [],
+      rows: [],
+    };
+  const parts = run.state === "done" ? run.parts : finishedParts(run);
+  const rows = (result: string, by?: Record<string, Skipped[]>) =>
+    IMPORT_PARTS.flatMap((p) =>
+      (by?.[p.key] || []).map((s) => ({
+        part: p.label,
+        result,
+        name: s.name,
+        details: s.reason,
+      })),
+    );
+  return {
+    problem,
+    text: parts.length ? importSummary(r, parts) : "",
+    lists: [
+      ...skippedByPart(r.skipped, r.skipped_total).map(({ label, ...g }) => ({
+        ...g,
+        title: `${label}: ${g.total} left out`,
+        leftOut: true,
+      })),
+      // client, site and default slots the run set
+      ...skippedByPart(r.filled, r.filled_total).map(({ label, ...g }) => ({
+        ...g,
+        title: `${label}: ${g.total} assigned`,
+        leftOut: false,
+      })),
+    ],
+    rows: [
+      ...partsOffered(parts).map((p) => ({
+        part: p.label,
+        result: "added",
+        details: Number(r[p.key]) || 0,
+      })),
+      ...rows("left out", r.skipped),
+      ...rows("assigned", r.filled),
+    ],
+  };
 }
 
 export interface SourceState {
@@ -203,10 +427,44 @@ export function importFileError(file?: { size: number } | null): string {
 // takes this installation's remote-control agent with it
 export const FILE_SOURCE_TEXT =
   "This source was read from a file, so there is no server to send installers through. " +
-  "First remove the old agent from each device by hand: its uninstaller also removes the remote-control agent, which is this installation's once the ulrmm agent is installed. " +
-  "Then install the ulrmm agent with a deployment link or by hand. " +
+  "First remove the old agent from each device by hand: this also removes the remote-control agent, which is this installation's once the ulrmm agent is installed. " +
+  "Then install the ulrmm agent with a deployment link (Windows, Linux) or the command of the Install Agent dialog. " +
   "A device links by host name and site when its agent enrolls; use Link enrolled agents for devices that enrolled earlier. " +
   "If the ulrmm agent was installed first, run Agent recovery (Mesh Agent) on the device to repair remote control.";
+
+export interface DeviceRow {
+  agent_id?: string | null;
+  agent_status?: string | null;
+  migrate_state?: string;
+}
+
+// an imported device is only a list entry until the ulrmm agent runs on it
+export function deviceState(row: DeviceRow): { label: string; color: string } {
+  if (row.agent_id)
+    return row.agent_status === "online"
+      ? { label: "managed here, online", color: "positive" }
+      : {
+          label: `managed here, ${row.agent_status || "offline"}`,
+          color: "warning",
+        };
+  switch (row.migrate_state) {
+    case "sent":
+      return { label: "installer sent, not managed yet", color: "info" };
+    case "failed":
+      return { label: "sending failed, not managed", color: "negative" };
+    case "linked":
+      return { label: "agent deleted here, not managed", color: "warning" };
+  }
+  return { label: "imported, not managed yet", color: "grey-6" };
+}
+
+export function managedText(rows: DeviceRow[]): string {
+  const managed = rows.filter((d) => d.agent_id).length;
+  const text = `${managed} of ${count(rows.length, "device")} managed here.`;
+  return managed === rows.length
+    ? text
+    : `${text} The others are only entries of the import: nothing is monitored or run on them until the ulrmm agent is installed there and enrolls.`;
+}
 
 export interface SendRow {
   id: number;
