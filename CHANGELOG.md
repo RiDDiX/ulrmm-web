@@ -1,5 +1,16 @@
 # Web interface changelog
 
+## 1.25.12.2026 (2026-12-25)
+
+- Import: the device list says which devices are managed here, with their status, and which are only entries of the import. A device whose agent was deleted here has its own state
+- Import: **Release** hands the selected devices their own checks, tasks and patch policy after a review, and a switch imports everything switched on at once
+- Import: the preview shows what is here already, what is left out, what is assigned where and what is never imported. It warns when a part is ticked without the parts it refers to
+- Import: Clients is ticked when only custom field values of clients already here are missing, as after the first login of a new installation
+- Import: the import runs in the background, with a progress bar that names the part it is at. It goes on when the page is left, and a reload picks it up again. One that failed or was cut off says which parts are in and that a new import adds the rest
+- Import: **Last import** and **Import history** keep the reports of the last imports of a source, with everything that was left out. The page shows the first 200 entries of each part, **Download report (CSV)** has all of them
+- Import: the preview names entries that were renamed here since they were imported, for example `Acme (here: Acme Ltd)`
+- the notice about a newer version of the page no longer shows on the first visit after a move from another RMM server with the same names
+
 ## 2.23.12.2026 (2026-12-23)
 
 - Updates: the notes under **What changes** no longer list a version whose signed release is not published yet. A line names that version instead, and the button says **Reinstall** when the newest release is installed already
