@@ -68,6 +68,8 @@ npm run serve           # dev server on DEV_HOST:DEV_PORT, https if USE_HTTPS=tr
 npm run build           # production build in dist/
 ```
 
+Set `DEV_HOST=0.0.0.0` only when another device must reach the dev server.
+
 On the server the API address comes from `env-config.js`, which the install and
 update scripts write next to the build.
 
@@ -78,6 +80,8 @@ Before every commit:
 ```bash
 npx prettier --check <changed and new files>
 npm run lint -- --max-warnings=0
+npm run typecheck
+npm test
 npm run build
 npm run check:version -- <path to the server checkout>
 ```

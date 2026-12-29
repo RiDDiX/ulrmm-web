@@ -28,7 +28,7 @@ tools that put their own code into the bundle (@quasar/app-vite, vite):
 - @parcel/watcher 2.6.0: MIT
 - @parcel/watcher-linux-x64-glibc 2.6.0: MIT
 - @quasar/extras 1.16.17: MIT
-- @rolldown/binding-linux-x64-gnu 1.2.16: MIT
+- @rolldown/binding-linux-x64-gnu 1.2.19: MIT
 - @rolldown/pluginutils 1.0.1: MIT
 - @types/estree 1.0.10: MIT
 - @types/web-bluetooth 0.0.20: MIT
@@ -65,7 +65,7 @@ tools that put their own code into the bundle (@quasar/app-vite, vite):
 - ast-kit 3.0.0: MIT
 - ast-walker-scope 0.10.0: MIT
 - asynckit 0.4.0: MIT
-- axios 1.20.0: MIT
+- axios 1.22.0: MIT
 - birpc 2.9.0: MIT
 - call-bind-apply-helpers 1.0.2: MIT
 - camelcase 5.3.1: MIT
@@ -141,7 +141,6 @@ tools that put their own code into the bundle (@quasar/app-vite, vite):
 - pkg-types 2.4.0: MIT
 - pngjs 5.0.0: MIT
 - postcss 8.5.32: MIT
-- proxy-from-env 2.1.0: MIT
 - qrcode 1.5.4: MIT
 - quansync 0.2.11: MIT
 - quasar 2.35.2: MIT
@@ -149,7 +148,7 @@ tools that put their own code into the bundle (@quasar/app-vite, vite):
 - require-directory 2.1.1: MIT
 - require-main-filename 2.0.0: ISC
 - rfdc 1.4.1: MIT
-- rolldown 1.2.16: MIT
+- rolldown 1.2.19: MIT
 - sass 1.107.1: MIT
 - scule 1.3.0: MIT
 - set-blocking 2.0.0: ISC
@@ -186,7 +185,7 @@ tools that put their own code into the bundle (@quasar/app-vite, vite):
 - yargs 15.4.1: MIT
 - yargs-parser 18.1.3: ISC
 - @quasar/app-vite 3.10.3: MIT
-- vite 8.3.5: MIT
+- vite 8.3.8: MIT
 
 monaco-editor bundles more third-party code, listed in its own notice file
 (included below), plus a copy of DOMPurify 3.0.5 (Apache-2.0 OR MPL-2.0,
@@ -1181,10 +1180,10 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 ```
 
-### @rolldown/binding-linux-x64-gnu 1.2.16
+### @rolldown/binding-linux-x64-gnu 1.2.19
 
 ```text
-@rolldown/binding-linux-x64-gnu 1.2.16 is licensed under MIT (package.json). The package ships no license file.
+@rolldown/binding-linux-x64-gnu 1.2.19 is licensed under MIT (package.json). The package ships no license file.
 ```
 
 ### @rolldown/pluginutils 1.0.1
@@ -1588,7 +1587,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### axios 1.20.0
+### axios 1.22.0
 
 ```text
 # Copyright (c) 2014-present Matt Zabriskie & Collaborators
@@ -3806,31 +3805,6 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### proxy-from-env 2.1.0
-
-```text
-The MIT License
-
-Copyright (C) 2016-2018 Rob Wu <rob@robwu.nl>
-
-Permission is hereby granted, free of charge, to any person obtaining a copy of
-this software and associated documentation files (the "Software"), to deal in
-the Software without restriction, including without limitation the rights to
-use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
-of the Software, and to permit persons to whom the Software is furnished to do
-so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
-FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
-COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
-IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
-CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-```
-
 ### qrcode 1.5.4
 
 ```text
@@ -3993,7 +3967,7 @@ CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFT
 IN THE SOFTWARE.
 ```
 
-### rolldown 1.2.16
+### rolldown 1.2.19
 
 ```text
 MIT License
@@ -6373,7 +6347,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### vite 8.3.5
+### vite 8.3.8
 
 ```text
 Vite is released under the MIT license:

@@ -71,7 +71,7 @@ export default defineConfig(() => ({
 
   devServer: {
     open: false,
-    host: DEV_HOST,
+    host: DEV_HOST || "127.0.0.1", // Quasar falls back to 0.0.0.0
     port: DEV_PORT,
     https: USE_HTTPS === "true",
   },
