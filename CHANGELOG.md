@@ -1,5 +1,11 @@
 # Web interface changelog
 
+## 1.29.12.2026 (2026-12-29)
+
+- security: axios 1.22.0. The hole was in code that the recovery download uses, it could not be used on its own
+- security: build tools vite 8.3.8, postcss-selector-parser 7.1.8, hono 4.13.28 and semver 7.8.6. They are not part of the built page
+- development: the dev server listens on 127.0.0.1 by default, no longer on every address. DEV_HOST=0.0.0.0 opens it to other devices
+
 ## 1.25.12.2026 (2026-12-25)
 
 - Import: the device list says which devices are managed here, with their status, and which are only entries of the import. A device whose agent was deleted here has its own state
